@@ -25,7 +25,7 @@ SECRET_DIRS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".trunkli
 SECRET_FILES = ("*.pem", "*.key", "*.p12", "*.pfx", "*.ppk", "*.kdbx", "*.ovpn", "*.jks", "id_*", ".env", ".env.*",
                 "*.env", ".netrc", "_netrc", ".pgpass", ".my.cnf", ".git-credentials", ".npmrc", ".pypirc", "shadow*",
                 "gshadow*", "sudoers*", "ssh_host_*", "authorized_keys*", "wg*.conf", "*credential*", "*secret*",
-                "*password*", "*token*", "wp-config.php", ".claude.json", "claude_desktop_config.json", ".*_history",
+                "*password*", "*token*", "*recovery*code*", "*backup*code*", "*2fa*", "*seed*phrase*", "*mnemonic*", "wp-config.php", ".claude.json", "claude_desktop_config.json", ".*_history",
                 "login data*", "cookies*", "key4.db", "ntuser.*", "*.kdb", "id.json")
 # A backup of a secret is a secret: .env.old, id_rsa.bak-2026, server.key~
 COPY = re.compile(r"(\.(bak|backup|old|orig|save|saved|copy|tmp|swp|[0-9]+)([-_.][-\w.]*)?|~| - copy( \(\d+\))?)$")

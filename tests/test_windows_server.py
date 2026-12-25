@@ -39,6 +39,8 @@ def test_secret_names():
         assert secret("C:\\Users\\steve\\" + p) and secret("/home/x/" + p), p
     for p in ("notes.txt", "notes.txt.bak", "klog-sd.service", "smart-20261126.txt", "autostart.sh", "tl-test.txt", "report.1", ".gitconfig", "~", ".bak"):
         assert not secret("/home/x/" + p), p
+    for p in ("github-recovery-codes.txt", "npm_recovery_codes.txt", "PyPI-Recovery-Codes-me-2026.txt", "stripe_backup_code.txt", "Backup Codes (1).txt", "seed-phrase.txt"): assert secret("/home/x/" + p), p
+    for p in ("recovery-plan.md", "backup.zip", "tp_recovery.bin", "code.py"): assert not secret("/home/x/" + p), p
     assert secret("/home/x/.claude/history.jsonl") and secret("/home/x/.ssh/config")
 
 
