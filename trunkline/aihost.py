@@ -16,7 +16,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import aiconfig, core
+from . import aiconfig, changes, core
 
 WAIT = 120                  # seconds an approval stays open
 READ_MAX = 100_000
@@ -44,6 +44,7 @@ class Request:
     detail: str
     grant: tuple | None      # what "allow for this session" would cover
     scope: str = ""          # the same, in words
+    diff: bool = False       # the detail lists changed lines
 
 
 def secret(path):
@@ -291,6 +292,26 @@ class Host:
         more = f"\n\n[Bytes {start} to {end} of {st.st_size}. Use offset={end} for more.]" if end < st.st_size else ""
         return data.decode("utf-8", "replace") + more
 
+    @staticmethod
+    def _text(fs, path):
+        """(text, "") of a file that is about to be replaced, or (None, why it can't be shown)."""
+        whole = "so this is the whole new file:"
+        try:
+            st = fs.stat(path)
+            if not core.stat.S_ISREG(st.st_mode):
+                raise ValueError("That isn't a regular file.")
+            if st.st_size > changes.LIMIT:
+                return None, f"The file there now is too long to compare, {whole}"
+            with fs.sftp.open(path, "rb") if fs.remote else open(path, "rb") as f:
+                data = f.read()
+            if b"\0" in data:
+                raise UnicodeError
+            return data.decode("utf-8"), ""
+        except UnicodeError:
+            return None, f"The file there now isn't plain text, {whole}"
+        except OSError as e:
+            return None, f"The file there now can't be read ({e}), {whole}"
+
     def do_write_file(self, a, client, stop, note):
         where, text = a["where"], a["content"]
         fs = self._fs(where)
@@ -304,11 +325,21 @@ class Host:
                 old = False
             if old and not a.get("overwrite"):
                 raise ValueError(f"{path} exists. Pass overwrite=true to replace it.")
+            before, why = self._text(fs, path) if old else (None, "")
+            if before is None:
+                said, body = why, visible(text)
+            elif len(before) + len(text) > changes.LIMIT:
+                said, body = "Too long to compare, so this is the whole new file:", visible(text)
+            else:
+                said, body = changes.compare(before, text, visible)
             self.approve(Request(
-                client, f"{client} wants to {'REPLACE' if old else 'create'} a file on {self._name(where)}",
-                f"{visible(path)}\n{'-' * 40}\n{visible(text)}",
+                client, f"{client} wants to {'change' if old else 'create'} a file on {self._name(where)}",
+                "\n".join(x for x in (visible(path), said, "-" * 40, body) if x),
                 None if secret(path) else ("write", where, old),
-                f"{'replacing' if old else 'creating'} files on {self._name(where)}"), stop, note)
+                f"{'changing ANY file' if old else 'creating files'} on {self._name(where)}",
+                diff=before is not None), stop, note)
+            if old and self._text(fs, path)[0] != before:
+                raise ValueError(f"{path} changed while the user was deciding, so nothing was written. Read it again.")
             with tempfile.TemporaryDirectory() as d:
                 tmp = os.path.join(d, "new")
                 with open(tmp, "w", encoding="utf-8", newline="") as f:

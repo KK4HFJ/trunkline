@@ -213,6 +213,43 @@ def test_tunnel_from_window(qapp, picky, server, tmp_path, monkeypatch):
     w.close()
 
 
+def test_edit_in_own_editor(qapp, server, tmp_path, monkeypatch):
+    from trunkline import editing, editpanel
+    monkeypatch.setattr(core, "APP_DIR", tmp_path / "app"); monkeypatch.setattr(core, "KNOWN_HOSTS", tmp_path / "app/kh"); keyring.set_keyring(Mem()); said = []; answer = [A.B.Yes]
+    fake = lambda par, title, text, *a, **k: said.append((title, text)) or answer[0]
+    for m in (A, panes, editpanel): monkeypatch.setattr(m, "message", fake)
+    log = tmp_path / "opened"; log.write_text(""); ed = tmp_path / "ed.sh"; ed.write_text(f'#!/bin/sh\necho "$1" >> {log}\n'); ed.chmod(0o755)
+    names = []; monkeypatch.setattr(editing, "editors", lambda: [("One", ["/no/such"]), ("Mine", [str(ed)])]); monkeypatch.setattr(editpanel.QInputDialog, "getItem", lambda *a: names.append(a[3]) or ("Mine", True))
+    rem = tmp_path / "srv"; rem.mkdir(); f = rem / "app.conf"; f.write_text("one\n"); f.chmod(0o640); (rem / "tool").write_bytes(b"\x7fELF\0"); (rem / "link.conf").symlink_to(f)
+    w = A.Window(); w.settings.remove("editor"); w.show(); site = sites.Site("127.0.0.1", server[0], "root", server[1]); w.connect_to(site, ""); until(lambda: w.session and w.right.is_remote() and w.right.path)
+    w.right.go(str(rem)); until(lambda: w.right.path == str(rem)); row = lambda n: next(i for i, e in enumerate(w.right.model.rows) if e.name == n)
+    w.right.view.activated.emit(w.right.model.index(row("app.conf"), 0)); until(lambda: log.read_text()); e = w.edits.items[0]; assert log.read_text().strip() == e.local and names == [["One", "Mine", editpanel.OTHER]]
+    assert w.edits.button.text() == "Editing 1 file" and os.stat(e.local).st_mode & 0o777 == 0o600 and os.stat(os.path.dirname(e.local)).st_mode & 0o777 == 0o700
+    save = lambda t: open(e.local, "w").write(t)
+    save("two\n"); until(lambda: f.read_text() == "two\n" and not e.busy); assert f.stat().st_mode & 0o777 == 0o640; until(lambda: "Saved app.conf" in w.right.info.text())
+    if SHOT: QTest.qWait(300); w.screen().grabWindow(0).save(SHOT.replace(".png", "-edit.png"))
+    # by way of a link it is the same file; a program is refused
+    w.edits.open(w.right, str(rem / "link.conf")); until(lambda: log.read_text().count("\n") == 2); assert len(w.edits.items) == 1 and len(names) == 1
+    w.edits.open(w.right, str(rem / "tool")); until(lambda: "isn't a text file" in w.right.info.text()); assert len(w.edits.items) == 1 and log.read_text().count("\n") == 2
+    # changed on the server meanwhile: leave it, then replace it
+    clicks = []
+    def press(n):
+        def go():
+            b = qapp.activeModalWidget()
+            if b is None: return A.QTimer.singleShot(50, go) if hasattr(A, "QTimer") else editpanel.QTimer.singleShot(50, go)
+            clicks.append(b.text()); [x for x in b.buttons() if n in x.text()][0].click()
+        editpanel.QTimer.singleShot(50, go)
+    f.write_text("theirs, longer\n"); press("Leave"); save("mine\n"); until(lambda: clicks); assert "changed on the server" in clicks[0] and f.read_text() == "theirs, longer\n"; until(lambda: "1 not on the server" in w.edits.button.text())
+    press("Replace"); save("mine again\n"); until(lambda: f.read_text() == "mine again\n" and not e.busy); assert len(clicks) == 2 and "not on" not in w.edits.button.text()
+    # saved while offline, sent after connecting again
+    w.disconnect_(); save("offline\n"); until(lambda: "not on the server" in w.edits.button.text()); assert "this computer only" in w.active.info.text() and f.read_text() == "mine again\n"
+    w.connect_to(site, ""); until(lambda: f.read_text() == "offline\n" and not e.busy); assert not said or {t for t, _ in said} == {"New server"}
+    # a save the server refuses keeps the local version and says where it is
+    monkeypatch.setattr(core, "copy_file", lambda *a: (_ for _ in ()).throw(PermissionError("Permission denied"))); save("no\n"); until(lambda: said[-1][0] == "Not saved to the server"); assert e.local in said[-1][1]
+    monkeypatch.undo(); monkeypatch.setattr(A, "message", fake); monkeypatch.setattr(editpanel, "message", fake); said.clear()
+    answer[0] = A.B.Cancel; w.close(); assert w.isVisible() and e.local in said[-1][1]; answer[0] = A.B.Close; w.settings.remove("editor"); w.close(); assert not w.isVisible() and os.path.exists(e.local)
+
+
 def test_dialog(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(core, "APP_DIR", tmp_path); keyring.set_keyring(Mem())
     s = sites.Site("192.168.1.50", 22, "pi"); sites.put_site(s); sites.set_secret(s, "pw")

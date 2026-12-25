@@ -58,6 +58,18 @@ def test_copy(host, tmp_path):
 
 
 @BOTH
+def test_changes_are_shown(host, tmp_path, w):
+    f = tmp_path / "open/conf"; f.write_text("a: 1\nb: 2\nc: 3\n"); c = lambda text, **k: host.call("write_file", {"where": w, "path": str(f), "content": text, "overwrite": True, **k}, "T")
+    assert c("a: 1\nb: 9\u200b\nc: 3\n")[1]; d = host.asked[-1]; assert d.diff and "1 line added, 1 line removed" in d.detail and "    2 - b: 2\n    2 + b: 9\\u{200b}" in d.detail
+    f.write_bytes(b"\xff\xfe\0"); assert c("x")[1]; d = host.asked[-1]; assert not d.diff and "isn't plain text" in d.detail and d.detail.endswith("\nx")
+    f.write_text("y" * 2_000_001); assert c("x")[1] and "too long to compare" in host.asked[-1].detail
+    # what was approved is what happens: a file that moved on in the meantime is left alone
+    f.write_text("old"); host.answer = lambda: (f.write_text("moved on"), "once")[1]; text, bad = c("new"); assert bad and "changed while" in text and f.read_text() == "moved on"
+    host.answer = "session"; assert not c("new")[1]; n = len(host.asked); assert not c("newer")[1] and len(host.asked) == n and f.read_text() == "newer"
+    assert not list((tmp_path / "open").glob("*.part"))
+
+
+@BOTH
 def test_commands(host, tmp_path, w):
     c = lambda cmd, **k: host.call("run_command", {"where": w, "command": cmd, **k}, "T")
     assert c("touch " + str(tmp_path / "bad"))[1] and not (tmp_path / "bad").exists()

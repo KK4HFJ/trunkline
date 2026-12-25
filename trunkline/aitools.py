@@ -32,7 +32,7 @@ TOOLS = [
            "offset": {"type": "integer", "minimum": 0, "description": "Byte to start from."}},
           ["where", "path"], read=True),
     _tool("write_file", "Write a text file",
-          "Create or replace one text file. The user approves it first.",
+          "Create or replace one text file with the full new content. The user approves it first, and sees which lines change.",
           {"where": WHERE, "path": PATH, "content": {"type": "string"},
            "overwrite": {"type": "boolean", "description": "Needed to replace a file that exists. Default false."}},
           ["where", "path", "content"], destroy=True),

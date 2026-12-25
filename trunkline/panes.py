@@ -132,6 +132,8 @@ class Pane(QWidget):
     cdHere = Signal(object)
     copyWanted = Signal(object)
     status = Signal(str)
+    editWanted = Signal(object, str)             # this pane, a file in it
+    editorWanted = Signal()
 
     archiveWanted = Signal(object, str)
     clipCopy = Signal(object)
@@ -341,7 +343,7 @@ class Pane(QWidget):
         if e.is_dir:
             self.go(path)
         elif self.is_remote():
-            self.status.emit("Copy the file to this computer to open it (F5).")
+            self.editWanted.emit(self, path)
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
@@ -403,6 +405,9 @@ class Pane(QWidget):
                 ("Copy to other pane\tCtrl+Enter", lambda: self.copyWanted.emit(self), n),
                 ("Copy\tCtrl+C", lambda: self.clipCopy.emit(self), n),
                 ("Paste\tCtrl+V", lambda: self.clipPaste.emit(self), True),
+                ("Edit", lambda: self.editWanted.emit(self, self.selected()[0]),
+                 n == 1 and not self.entries()[0].is_dir and self.selected()),
+                ("Choose editor…", self.editorWanted.emit, True), (None, None, 0),
                 ("Rename…\tF2", self.rename, n == 1), ("Delete…\tDel", self.delete, n),
                 (None, None, 0),
                 ("Compress or encrypt…", lambda: self.archiveWanted.emit(self, "compress"), n),

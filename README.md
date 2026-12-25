@@ -51,7 +51,19 @@ On Debian, Ubuntu, or Raspberry Pi OS, `sudo apt install python3-venv libxcb-cur
 - In the terminal, selecting copies and right-click pastes, as in PuTTY. Ctrl+Shift+C and Ctrl+Shift+V also work.
 - Ctrl+C on a file, then paste in a terminal, types its quoted path.
 - Shift+Enter sends Esc+Enter, which programs such as Claude Code read as a new line.
+- Double-click a file on the server, or right-click and choose **Edit**, to open it in your own editor. See below.
 - Local deletes go to the trash. Deletes on the server are permanent, and you are asked first.
+
+## Editing a file on the server
+
+Double-click it. Trunkline fetches a copy, opens it in your editor, and sends it back each time you save.
+
+- With more than one editor installed, Trunkline asks once which to use. Right-click and **Choose editor…** changes it.
+- **Editing 1 file** at the bottom of the window lists what is open. Choose **Done editing** there to remove the copy.
+- If the server's file changed after you opened it, Trunkline asks before replacing it.
+- If the connection is down, your save waits on this computer and goes up when you connect to that server again.
+- A server file never runs as a program. Text opens in the editor, and pictures and PDFs open in your usual viewer. Copy anything else to your computer first.
+- You need permission to write in the file's folder. Trunkline does not use `sudo`.
 
 ## Make the file pane follow `cd`
 
@@ -85,6 +97,7 @@ The terminal opens in `cmd`. To get PowerShell instead:
 | Read anywhere else, or anything that looks like a key or password | Asks every time |
 | Write, copy, or run a command | Asks; you can allow that kind for the session |
 
+- When it wants to change a text file, you see the lines that change, old and new.
 - "For this session" on a command covers **any** command on that computer. Use it only while you are watching.
 - Anything that comes through the n8n tunnel asks before it reads files on this computer, even in open folders.
 - The AI's own tab shows what it did. `~/.trunkline/ai-log.jsonl` keeps a record.
@@ -117,13 +130,14 @@ Trunkline closes the tunnel if the server would open the port to every network i
 - `~/.trunkline/sites.json`: host, port, user, and key file path. No passwords.
 - `~/.trunkline/known_hosts`: server keys you have trusted.
 - `~/.ssh/trunkline_ed25519`: this computer's key, if you set up key login.
+- `~/.trunkline/edit`: copies of server files you are editing. They are removed when you finish or close Trunkline, except for changes that never reached the server.
 - Passwords: Windows Credential Manager, macOS Keychain, or the Linux keyring.
 
 To take a key off a server, delete the line ending in `trunkline@<this computer>` from its `authorized_keys`.
 
 ## Not there yet
 
-Editing remote files in place, two servers at once, one-time codes at login, and tar.gz on a Windows server.
+Two servers at once, one-time codes at login, and tar.gz on a Windows server.
 
 ## Tests
 

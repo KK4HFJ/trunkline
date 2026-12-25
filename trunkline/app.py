@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from . import TAGLINE, __version__, aiconfig, aihost, aitunnel, archive, core, shortcut, sites, work
 from .aipanel import ApprovalBar, SetupDialog
+from .editpanel import Edits
 from .localshell import LocalShell, shells
 from .panes import Pane, message, nice_size
 from .terminal import ASSETS, Terminal
@@ -240,6 +241,8 @@ class Window(QMainWindow):
             p.view.dropped.connect(lambda src, paths, p=p: self.drop(p, src, paths))
             p.clipCopy.connect(self.clip_copy)
             p.clipPaste.connect(self.clip_paste)
+            p.editWanted.connect(lambda p, path: self.edits.open(p, path))
+            p.editorWanted.connect(lambda: self.edits.choose())
         self.clip = None                         # (mark, fs, paths) from Copy in a pane
 
         self.files = QSplitter(Qt.Orientation.Horizontal, childrenCollapsible=False)
@@ -306,6 +309,9 @@ class Window(QMainWindow):
         self.note = QLabel(textFormat=Qt.TextFormat.PlainText)
         for w in (self.note, self.bar, self.stop):
             self.statusBar().addPermanentWidget(w)
+        self.settings = QSettings("Trunkline", "Trunkline")
+        self.edits = Edits(self)
+        self.statusBar().addPermanentWidget(self.edits.button)
         self.ai_light = QLabel("AI access is ON")
         self.ai_light.setStyleSheet("color:white;background:#a85d00;font-weight:bold;padding:1px 8px;border-radius:3px")
         self.ai_light.hide()
@@ -313,7 +319,6 @@ class Window(QMainWindow):
         self.show_jobs()
         self.buttons()
         self.resize(1180, 800)
-        self.settings = QSettings("Trunkline", "Trunkline")
         if g := self.settings.value("geometry"):
             self.restoreGeometry(g)
         if self.settings.value("split", "true") in (False, "false"):
@@ -582,6 +587,7 @@ class Window(QMainWindow):
                         "terminal is available.", I.Information)
                 return
             self.right.show_remote()
+            self.edits.back_online()
             if password and not site.key_file and site.offer_key:
                 self.offer_key(site, save)
 
@@ -916,6 +922,8 @@ class Window(QMainWindow):
     def closeEvent(self, ev):
         if self.jobs and message(self, "Trunkline", "A transfer is still running. Stop it and quit?",
                                  I.Question, B.Yes | B.Cancel, B.Cancel) != B.Yes:
+            return ev.ignore()
+        if not self.edits.may_close():
             return ev.ignore()
         self.settings.setValue("geometry", self.saveGeometry())
         self.ai_off("Trunkline closed")

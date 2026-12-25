@@ -32,7 +32,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq $APT_LIBS
       - run: python -m pip install ".[test]"
-      - run: python -m pytest tests/test_selfcheck.py -v -s
+      - run: python -m pytest tests/test_selfcheck.py tests/test_changes.py -v -s
 
   # Everything, against a real OpenSSH server.
   full:

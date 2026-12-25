@@ -1,16 +1,30 @@
 """Approval bar and setup dialog for AI access."""
 import json
+import re
 import shlex
 import subprocess
 import sys
 from collections import deque
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QColor, QFontDatabase, QGuiApplication, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from . import aiconfig, aitunnel
+
+
+class DiffColors(QSyntaxHighlighter):
+    """Red for lines that go, green for lines that come. The - and + say the same."""
+    on = False
+
+    def highlightBlock(self, text):
+        m = self.on and re.match(r" *\d+ ([-+]) ", text)
+        if m:
+            f = QTextCharFormat()
+            f.setBackground(QColor("#f7c9c9" if m[1] == "-" else "#c4ecc9"))
+            f.setForeground(QColor("#000000"))
+            self.setFormat(0, len(text), f)
 
 
 class ApprovalBar(QFrame):
@@ -26,7 +40,7 @@ class ApprovalBar(QFrame):
         self.title.setStyleSheet("font-weight:bold")
         self.detail = QPlainTextEdit(readOnly=True)
         self.detail.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        self.detail.setFixedHeight(self.fontMetrics().lineSpacing() * 8)
+        self.colors = DiffColors(self.detail.document())
         self.deny = QPushButton("Deny")
         self.once = QPushButton("Allow once")
         self.session = QPushButton("Allow for this session")
@@ -63,7 +77,10 @@ class ApprovalBar(QFrame):
         self.allow(False)
         self.arm.start()
         self.title.setText(req.title)
+        self.colors.on = req.diff
         self.detail.setPlainText(req.detail)
+        lines = min(max(req.detail.count("\n") + 2, 8), 16) if req.diff else 8
+        self.detail.setFixedHeight(self.detail.fontMetrics().lineSpacing() * lines + 12)
         self.session.setVisible(req.grant is not None)
         more = f"{len(self.queue)} more waiting. " if self.queue else ""
         self.scope.setText(more + (f"\"For this session\" covers {req.scope} until AI access is turned off."
