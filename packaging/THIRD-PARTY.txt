@@ -1,0 +1,17 @@
+Trunkline is under the MIT license. Its installer also carries other people's work, listed below
+with the license of each. The full texts are in this folder.
+
+Qt and PySide6 (Qt for Python) are used under the GNU LGPL, version 3. They are separate files in
+the program's folder, so you can replace them with your own build of the same version.
+Source code: https://download.qt.io/official_releases/
+
+Qt WebEngine contains Chromium and other projects, each under its own license:
+https://doc.qt.io/qt-6/qtwebengine-licensing.html
+
+Paramiko is used under the GNU LGPL, version 2.1. Source code: https://github.com/paramiko/paramiko
+To run Trunkline with a changed Paramiko, install Trunkline from its source code, or build this
+installer again with the scripts in its "packaging" folder. You may do that, and you may take the
+program apart to find faults in such a change.
+
+Trunkline's own source code: https://github.com/KK4HFJ/trunkline
+

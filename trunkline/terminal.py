@@ -5,7 +5,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QFile, QIODevice, QObject, QUrl, Signal, Slot
+from PySide6.QtCore import QFile, QIODevice, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript
@@ -148,8 +148,12 @@ class Terminal(QWebEngineView):
         super().__init__(parent)
         self.title, self.remote, self.session = title, session is not None, session
         self.started = time.monotonic()
+        self.pid = self.at = None                # the shell on the server, and its folder when last seen
+        self.reports = self.looking = False      # it says itself which folder it is in; being asked now
+        self.quiet = QTimer(self, singleShot=True, interval=250)     # the output has stopped for a moment
         self.setPage(_Page(self))
         self.bridge = Bridge(self)
+        self.bridge.output.connect(self._said)
         channel = QWebChannel(self)
         channel.registerObject("bridge", self.bridge)
         self.page().setWebChannel(channel)
@@ -176,6 +180,11 @@ class Terminal(QWebEngineView):
         self.bridge.detach()
         if why:
             self.bridge.show_text(f"{CALM}\r\n[{why}]\r\n")
+
+    @Slot(str)
+    def _said(self, _):
+        if self.pid:
+            self.quiet.start()
 
     def take_focus(self):
         self.setFocus()

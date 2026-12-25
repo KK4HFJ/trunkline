@@ -7,8 +7,8 @@ import threading
 import time
 
 import paramiko
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
@@ -26,6 +26,7 @@ from .terminal import ASSETS, Terminal
 STORE = {"win32": "Windows Credential Manager", "darwin": "the macOS Keychain"}.get(
     sys.platform, "the system keyring")
 B, I = QMessageBox.StandardButton, QMessageBox.Icon
+HOME = "https://github.com/KK4HFJ/trunkline"
 
 
 # One per server, on its tabs and in the panes' lists. The name is always there too.
@@ -291,29 +292,7 @@ class Window(QMainWindow):
                               lambda: work.on_gui(lambda: (self.left.refresh(), self.right.refresh())))
         self.ai_tab, self.tunnels = None, []
 
-        bar = QToolBar("Main", movable=False)
-        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.addToolBar(bar)
-        self.a_connect = bar.addAction("Connect…", lambda: self.ask_connect())
-        self.a_disconnect = bar.addAction("Disconnect", lambda: self.disconnect_())
-        self.a_key = bar.addAction("Set up key login…", lambda: self.key_login())
-        bar.addSeparator()
-        self.a_copy = bar.addAction("Copy to other pane (Ctrl+Enter)", lambda: self.copy_from(self.active))
-        bar.addSeparator()
-        self.follow = QCheckBox("Pane follows terminal")
-        self.follow.setToolTip("Works when the server's shell reports its folder. See the README.")
-        self.follow.setChecked(True)
-        bar.addWidget(self.follow)
-        bar.addSeparator()
-        self.split_box = QCheckBox("Split view")
-        self.split_box.setToolTip("On: files above, terminals below. Off: Files is a tab.")
-        self.split_box.setChecked(True)
-        self.split_box.toggled.connect(self.set_split)
-        bar.addWidget(self.split_box)
-        bar.addSeparator()
-        self.a_ai = bar.addAction("AI access", self.ai_toggle)
-        bar.addAction("AI setup…", lambda: SetupDialog(self, self.site).exec())
-        self.a_about = bar.addAction("About", self.about)
+        self.make_menus()
         for key, fn in (("Ctrl+PgDown", lambda: self.step_tab(1)), ("Ctrl+PgUp", lambda: self.step_tab(-1)),
                         ("Ctrl+Shift+T", self.new_like_current)):
             QShortcut(QKeySequence(key), self, fn)
@@ -343,6 +322,100 @@ class Window(QMainWindow):
         self.right.go(None)
         self.new_local()
 
+    def make_menus(self):
+        """No Alt+letter shortcuts, and keys only as hints after a tab: a key that belongs to
+        a menu would be taken from the shell in the terminal."""
+        A = lambda text, fn, tip="": QAction(text, self, triggered=lambda _=False: fn(), toolTip=tip)
+        self.a_connect = A("Connect…", self.ask_connect)
+        self.a_disconnect = A("Disconnect", self.disconnect_)
+        self.a_key = A("Set up key login…", self.key_login)
+        self.a_copy = A("Copy to other pane", lambda: self.copy_from(self.active), "Ctrl+Enter")
+        self.a_move = A("Move to other pane", lambda: self.copy_from(self.active, move=True), "Ctrl+Shift+Enter")
+        self.a_ai = A("Turn on AI access", self.ai_toggle)
+        self.a_stop = A("Stop AI access", self.ai_toggle)
+        self.a_stop.setVisible(False)
+        self.a_about = A("About Trunkline", self.about)
+        self.follow = QAction("Pane follows terminal", self, checkable=True, checked=True)
+        self.follow.triggered.connect(self.follow_clicked)
+        self.split_box = QAction("Terminal", self, checkable=True, checked=True)
+        self.split_box.toggled.connect(self.set_split)
+        self.menus = {}
+        for name, fill in (("Connections", self.fill_connections), ("Files", self.fill_files),
+                           ("Terminal", self.fill_terminal), ("View", self.fill_view), ("AI", self.fill_ai),
+                           ("Help", self.fill_help)):
+            m = self.menus[name] = self.menuBar().addMenu(name)
+            m.setToolTipsVisible(True)
+            m.aboutToShow.connect(lambda m=m, fill=fill: (m.clear(), fill(m)))
+            fill(m)                                  # a Mac shows no menu that starts out empty
+        bar = QToolBar("Main", movable=False)
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        bar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)    # or a right click could hide it
+        bar.addActions([self.a_connect, self.a_disconnect])
+        bar.addSeparator()
+        bar.addActions([self.a_copy, self.a_move])
+        bar.addSeparator()
+        bar.addAction(self.a_stop)
+        self.addToolBar(bar)
+
+    def fill_connections(self, m):
+        m.addAction(self.a_connect)
+        here = {s.id for s in self.sessions}
+        for site in sites.load_sites():
+            if site.id not in here:
+                m.addAction(f"Connect to {site.name or site.id}".replace("&", "&&"),
+                            lambda site=site: self.connect_saved(site)).setEnabled(not self.busy)
+        if self.sessions:
+            m.addSeparator()
+        for s in self.sessions:
+            m.addAction(dot(s.color), f"Disconnect {self.short(s)}".replace("&", "&&"), lambda s=s: self.disconnect_(s))
+        m.addSeparator()
+        m.addActions([self.a_key])
+        m.addSeparator()
+        m.addAction("Quit", self.close).setMenuRole(QAction.MenuRole.QuitRole)
+
+    def fill_files(self, m):
+        p = self.active
+        n = len(p.entries())
+        m.addAction(f"{self.short(p.session) if p.session else 'This computer'}: "
+                    f"{n or 'nothing'} selected".replace("&", "&&")).setEnabled(False)
+        m.addSeparator()
+        p.fill(m)
+
+    def fill_terminal(self, m):
+        self.fill_menu(m)
+        m.addSeparator()
+        more = self.tabs.count() > 1
+        m.addAction("Another like this one\tCtrl+Shift+T", self.new_like_current)
+        m.addAction("Next tab\tCtrl+PgDn", lambda: self.step_tab(1)).setEnabled(more)
+        m.addAction("Previous tab\tCtrl+PgUp", lambda: self.step_tab(-1)).setEnabled(more)
+        m.addSeparator()
+        self.follow.setToolTip("When you cd in a server's terminal, the file pane showing that server goes along.")
+        m.addAction(self.follow)
+
+    def fill_view(self, m):
+        self.split_box.setToolTip("Checked: terminals below the files. Unchecked: the files fill the window, and each "
+                                  "terminal is a full-size tab next to them.")
+        m.addAction(self.split_box)
+        m.addSeparator()
+        m.addAction("Refresh both panes", lambda: (self.left.refresh(), self.right.refresh()))
+
+    def fill_ai(self, m):
+        m.addAction(self.a_ai)
+        m.addSeparator()
+        m.addAction("AI setup…", lambda: SetupDialog(self, self.site).exec())
+
+    def fill_help(self, m):
+        m.addAction("Trunkline on the web", lambda: QDesktopServices.openUrl(QUrl(HOME)))
+        m.addAction("Report a problem", lambda: QDesktopServices.openUrl(QUrl(HOME + "/issues")))
+        m.addSeparator()
+        m.addAction(self.a_about)
+        self.a_about.setMenuRole(QAction.MenuRole.AboutRole)
+
+    def connect_saved(self, site):
+        """One click for a saved server. A login that needs something asks for it."""
+        password = sites.get_secret(site) or ""
+        self.connect_to(site, password, keep=bool(password))
+
     def about(self):
         message(self, "About Trunkline", f"Trunkline {__version__}\n\n{TAGLINE}\n\n"
                 "Copyright 2026 Steve Spence (KK4HFJ). MIT license.\n\n"
@@ -360,6 +433,7 @@ class Window(QMainWindow):
             return message(self, "AI access", f"Couldn't turn it on: {e}\n\nIf another Trunkline window has it on, "
                            f"turn it off there. Otherwise something else is using port {aiconfig.PORT}.")
         self.a_ai.setText("Stop AI access")
+        self.a_stop.setVisible(True)
         self.ai_light.show()
         where = ", ".join(s.label for s in self.sessions) or "this computer only"
         self.ai_show(f"AI access is on: {where}. Changes and commands will ask you first.\n")
@@ -391,7 +465,8 @@ class Window(QMainWindow):
                 work.run(session.net, tunnel.close)
             self.tunnels = []
             self.ai_light.setText("AI access is ON")
-            self.a_ai.setText("AI access")
+            self.a_ai.setText("Turn on AI access")
+            self.a_stop.setVisible(False)
             self.ai_light.hide()
             self.ai_show(f"AI access is off. {why}.\n")
             self.statusBar().showMessage(f"AI access is off. {why}.", 8000)
@@ -454,7 +529,8 @@ class Window(QMainWindow):
         i = self.tabs.addTab(t, title.replace("&", "&&"))
         if session:
             # Only here: a local terminal can be logged in to some other host.
-            t.bridge.cwdChanged.connect(lambda path: self.follow_cwd(t, path))
+            t.bridge.cwdChanged.connect(lambda path: self.follow_cwd(t, path, True))
+            t.quiet.timeout.connect(lambda: self.look(t))
             self.tabs.setTabIcon(i, dot(session.color))
             self.tabs.setTabToolTip(i, session.label)
         return t
@@ -489,6 +565,7 @@ class Window(QMainWindow):
                 return chan.close()
             t = self.add_tab(self.short(session), session)
             t.start(chan)
+            self.watch(t)
             self.show_tab(t)
             if folder:
                 self.cd_in(t, folder)
@@ -540,6 +617,7 @@ class Window(QMainWindow):
         self.a_connect.setEnabled(not self.busy)
         self.a_disconnect.setEnabled(s is not None)
         self.a_disconnect.setText(f"Disconnect {self.short(s)}" if len(self.sessions) > 1 else "Disconnect")
+        self.follow.setText("Pane follows terminal" + (" (set up…)" if self.follow_missing() else ""))
         self.a_key.setEnabled(bool(s and s.browse and not s.by_key and not s.site.key_file and not self.busy))
         self.setWindowTitle(f"{s.label} - Trunkline" if s else "Trunkline")
 
@@ -654,6 +732,8 @@ class Window(QMainWindow):
             session, chan = r
             used = [s.color for s in self.sessions]
             session.color = next((c for c in COLORS if c not in used), COLORS[len(used) % len(COLORS)])
+            session.follows, session.since = False, time.monotonic()
+            QTimer.singleShot(3500, self.buttons)
             self.sessions.append(session)
             self.now = session
             self.statusBar().showMessage(f"Connected to {session.label}", 5000)
@@ -670,6 +750,7 @@ class Window(QMainWindow):
             t.session = session
             self.tabs.setTabIcon(self.tabs.indexOf(t), dot(session.color))
             t.start(chan)
+            self.watch(t)
             self.show_tab(t)
             if session.browse is None:
                 message(self, "Terminal only", "This server has no SFTP, so only the "
@@ -845,8 +926,74 @@ class Window(QMainWindow):
         else:
             t.bridge.send(f" cd {shlex.quote(path)}\r")
 
-    def follow_cwd(self, t, path):
+    def follow_missing(self):
+        """The server in use has had time to say which folder its shell is in, and hasn't."""
+        s = self.session
+        return bool(s and s.browse and not s.windows and not s.follows and time.monotonic() - s.since > 3)
+
+    def follow_clicked(self):
+        """A box that is ticked but can't work should say so, and offer to put it right."""
+        s = self.session
+        if not self.follow_missing():
+            return
+        self.follow.setChecked(True)
+        if message(self, "Pane follows terminal", f"{s.title}'s shell doesn't say which folder it is in, so the file "
+                   "pane can't follow it yet.\n\nTrunkline can add a few lines to the end of your shell's startup file "
+                   "there (~/.bashrc or ~/.zshrc). Terminals you open after that will work. Add them?",
+                   I.Question, B.Yes | B.Cancel, B.Cancel, core.FOLLOW_BASH) != B.Yes:
+            return
+
+        def done(path):
+            self.statusBar().showMessage(f"Added to {path} on {s.title}. The new terminal uses it.", 10000)
+            if s in self.sessions:
+                self.new_remote(s)
+        work.run(s.net, lambda: core.follow_setup(s), done,
+                 lambda e: message(self, "Pane follows terminal", str(e) or type(e).__name__))
+
+    def watch(self, t):
+        """Find out which process the shell is, so its folder can be looked up. A Linux server
+        needs no setup for that."""
+        s, chan = t.session, t.bridge.chan
+        t.pid, t.reports = None, False
+        if s.browse is None or s.windows:
+            return
+
+        def found(pid):
+            if pid:                              # its folder is asked on the panes' thread: one channel, one job
+                work.run(s.pool, lambda: s.shell_folder(pid) and s.browse.home(), lambda home: ready(pid, home))
+
+        def ready(pid, home):
+            if home and t.bridge.chan is chan:
+                t.pid, t.at = pid, home
+                s.follows = True
+                self.buttons()
+                t.quiet.start()
+        work.run(s.net, s.find_shell, found)
+
+    def look(self, t):
+        """The shell has finished something. If that took it to another folder, so goes the pane."""
+        s, pid = t.session, t.pid
+        if t.looking or t.reports or not pid or not self.follow.isChecked() or t is not self.tabs.currentWidget() \
+                or s not in self.sessions:
+            return
+        t.looking = True
+
+        def done(path):
+            t.looking = False
+            if path and path != t.at and t.pid == pid and not t.reports:
+                self.follow_cwd(t, path)
+
+        def failed(e):
+            t.looking = False
+        work.run(s.pool, lambda: s.shell_folder(pid), done, failed)
+
+    def follow_cwd(self, t, path, reported=False):
         """Only the terminal in front moves a pane, and only one on the same server."""
+        t.at = path
+        t.reports = t.reports or reported
+        if not t.session.follows:
+            t.session.follows = True
+            self.buttons()
         if self.follow.isChecked() and t is self.tabs.currentWidget():
             for p in (self.right, self.left):
                 if p.session is t.session and p.ready():
@@ -935,7 +1082,7 @@ class Window(QMainWindow):
                 self.end(cancel)
                 if moved_from:
                     moved_from.refresh()
-                if target.path == folder and target.transfer_fs() is dst_fs:
+                if target.at(folder) and target.transfer_fs() is dst_fs:
                     names = arriving
                     target.go(folder, select=names if copied else None, said=(
                         f"\u2713 {done} {copied} file{'' if copied == 1 else 's'} here" if copied else
@@ -1088,6 +1235,16 @@ def main():
             sys.exit(message(None, "Trunkline", str(e)) and 1)
         return
     work.start()
+    if "--check" in sys.argv[1:]:
+        from . import check
+        good, report = check.run(app)
+        where = sys.argv[sys.argv.index("--check") + 1:]
+        if where:
+            with open(where[0], "w", encoding="utf-8") as f:
+                f.write(report + "\n")
+        else:
+            message(None, "Trunkline check", report, I.Information if good else I.Warning)
+        os._exit(0 if good else 1)
     w = Window()
     w.show()
     to_front(w)

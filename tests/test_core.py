@@ -197,3 +197,27 @@ def test_move_onto_itself_by_another_road(sess, tmp_path):
         plan = core.make_plan(a, [str(f), str(f.parent / "deep")], b, str(f.parent)); n, bad = core.run_plan(plan, a, b, True, move=True)
         assert n == 0 and sum("both panes show the same file" in x for x in bad) == 2 and f.read_text() == "the only copy" and (f.parent / "deep/two").read_text() == "2" and len(list(f.parent.iterdir())) == 2
     plan = core.make_plan(L, [str(f)], L, str(f.parent)); assert not plan.items and "same" in plan.problems[0]
+
+
+def test_shell_reports_its_folder(sess, tmp_path, monkeypatch):
+    import pty, re, urllib.parse
+    rc = tmp_path / ".bashrc"; rc.write_text("PROMPT_COMMAND='echo theirs-$?;'\nPS1='> '"); odd = tmp_path / "50% off here"; odd.mkdir()
+    class Says:                                  # whatever shell this machine's root has
+        def __init__(self, s): self.s = s
+        def exec_command(self, *a, **k): import io; return None, io.BytesIO(self.s), None
+    real = sess.client; sess.client = Says(b"/bin/fish\n")
+    try:
+        with pytest.raises(OSError, match="bash and zsh"): core.follow_setup(sess, str(tmp_path))
+        fs = sess.browse; sess.open_fs = lambda: type("F", (), {"sftp": fs.sftp, "close": lambda s: None, "home": lambda s: "/nowhere"})(); sess.client = Says(b"/bin/bash\n")
+        for _ in range(2): assert core.follow_setup(sess, str(tmp_path)) == str(rc)
+        assert rc.read_text().count(core.FOLLOW) == 1 and rc.read_text().startswith("PROMPT_COMMAND='echo theirs-$?;'\nPS1='> '\n")
+        sess.client = Says(b"/usr/bin/zsh\n"); assert core.follow_setup(sess, str(tmp_path)).endswith("/.zshrc")
+    finally: sess.client = real; del sess.open_fs
+    out = b""; pid, fd = pty.fork()
+    if not pid: os.environ["TERM"] = "xterm-256color"; os.execlp("bash", "bash", "--rcfile", str(rc), "-i")
+    os.write(fd, f"false; cd '{odd}'\nfalse\nexit\n".encode())
+    try:
+        while d := os.read(fd, 9999): out += d
+    except OSError: pass
+    os.waitpid(pid, 0); seen = [urllib.parse.unquote(x) for x in re.findall(r"\x1b\]7;file://[^/]*([^\x07]*)\x07", out.decode())]; assert str(odd) in seen, out
+    assert b"theirs-1" in out and b"syntax error" not in out

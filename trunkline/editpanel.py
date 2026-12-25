@@ -1,6 +1,7 @@
 """The window's side of editing server files: choosing an editor, watching for
 saves, and saying what happened."""
 import os
+import time
 
 from PySide6.QtCore import QObject, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -11,6 +12,7 @@ from .panes import message
 
 B, I = QMessageBox.StandardButton, QMessageBox.Icon
 OTHER = "Another program…"
+HANDED_ON = 10           # an editor that ends sooner than this has passed the file to a window it already had
 
 
 class Edits(QObject):
@@ -69,9 +71,33 @@ class Edits(QObject):
             try:
                 self.programs = [p for p in self.programs if p.poll() is None]
                 self.programs.append(editing.launch(command, path))
+                return self.programs[-1]
             except OSError as e:
                 message(self.w, "Couldn't start the editor", f"{command[0]}\n\n{e}\n\nRight-click a file and "
                         "choose \"Choose editor…\" to pick another.")
+
+    def show(self, e):
+        """Open a server file's copy, and remember in what."""
+        e.closed = e.how == "view"               # a picture isn't being edited
+        e.program = self.start(e.local, e.how)
+        if e.program:
+            e.editor, e.since = e.program.args[0], time.monotonic()
+        self.refresh()
+
+    def gone(self):
+        """Notice editors that have been closed. One window can hold several files, so when it
+        ends, so do the files that were handed on to it."""
+        for e in self.items:
+            if e.program and e.program.poll() is not None:
+                e.program, lasted = None, time.monotonic() - e.since
+                if lasted > HANDED_ON:
+                    for x in self.items:
+                        if x is e or (x.editor == e.editor and not x.program):
+                            x.closed = True
+                    self.refresh()
+
+    def listed(self):
+        return [e for e in self.items if not e.closed or e.busy or e.unsent()]
 
     # -- opening
     def open(self, pane, path):
@@ -103,7 +129,7 @@ class Edits(QObject):
             self.refresh()
             self.w.statusBar().showMessage(f"{edit.name} is open. Each time you save it, it goes back to "
                                            f"{session.title}.", 10000)
-            self.start(edit.local, edit.how)
+            self.show(edit)
 
         def failed(e):
             self.opening.discard((site, path))
@@ -116,8 +142,10 @@ class Edits(QObject):
 
     # -- saving
     def look(self):
+        self.gone()
         for e in self.items:
             if e.poll():
+                e.closed = e.how == "view"       # somebody still has it open after all
                 self.send(e)
 
     def send(self, e, force=False):
@@ -141,7 +169,7 @@ class Edits(QObject):
             self.refresh()
             folder = e.path.rsplit("/", 1)[0] or "/"
             said = f"\u2713 Saved {e.name} to {session.title}"
-            shown = [p for p in (self.w.left, self.w.right) if p.session is session and p.path == folder]
+            shown = [p for p in (self.w.left, self.w.right) if p.session is session and p.at(folder)]
             for p in shown:
                 p.go(folder, select=e.name, said=said)
             self.w.statusBar().showMessage(said, 8000)
@@ -186,19 +214,19 @@ class Edits(QObject):
         QApplication.alert(self.w)
 
     def refresh(self):
-        n, late = len(self.items), sum(e.unsent() for e in self.items)
+        n, late = len(self.listed()), sum(e.unsent() for e in self.items)
         self.button.setVisible(n > 0)
         self.button.setText(f"Editing {n} file{'' if n == 1 else 's'}" + (f", {late} not on the server" if late else ""))
         self.button.setStyleSheet("QToolButton{color:white;background:#a85d00;font-weight:bold;padding:1px 8px}"
                                   if late else "QToolButton{padding:1px 8px}")
-        if not n:
+        if not self.items:
             self.clock.stop()
 
     def fill(self):
         self.list.clear()
-        for e in self.items:
+        for e in self.listed():
             m = self.list.addMenu(f"{e.name}  ({e.site})" + ("  not on the server" if e.unsent() else ""))
-            m.addAction("Open again", lambda e=e: self.start(e.local, e.how))
+            m.addAction("Open again", lambda e=e: self.show(e))
             m.addAction("Save to the server now", lambda e=e: self.send(e))
             m.addAction("Done editing", lambda e=e: self.finish(e))
 
@@ -213,16 +241,20 @@ class Edits(QObject):
 
     def may_close(self):
         """Ask before closing with files open: later saves would go nowhere."""
-        if not self.items:
-            return True
+        self.gone()
         late = [e for e in self.items if e.busy or e.unsent()]
-        n = len(self.items)
-        text = (f"{n} server file{' is' if n == 1 else 's are'} open for editing. Once Trunkline closes, saves no "
-                "longer reach the server.")
+        open_ = [e for e in self.listed() if e not in late]
+        text = []
+        if open_:
+            text.append("Opened for editing, with every save so far on the server:\n" + "\n".join(
+                f"{e.path}  ({e.site})" for e in open_) + "\n\nIf you have closed "
+                f"{'it' if len(open_) == 1 else 'them'} in the editor, nothing is lost. Saves made after Trunkline "
+                "closes don't go to the server.")
         if late:
-            text += "\n\nThese have changes that aren't on the server. They stay on this computer:\n" + "\n".join(
-                e.local for e in late)
-        if message(self.w, "Close Trunkline?", text, I.Question, B.Close | B.Cancel, B.Cancel) != B.Close:
+            text.append("Changes that aren't on the server. They stay on this computer:\n" + "\n".join(
+                e.local for e in late))
+        text = "\n\n".join(text)
+        if text and message(self.w, "Close Trunkline?", text, I.Question, B.Close | B.Cancel, B.Cancel) != B.Close:
             return False
         self.clock.stop()
         for e in self.items:

@@ -111,6 +111,10 @@ class Edit:
     look: tuple = ()         # what the last check of the local file saw
     how: str = "text"        # or "view"
     busy: bool = field(default=False, compare=False)
+    editor: str = ""         # the program it was opened in
+    program: object = field(default=None, compare=False)     # that program, while it runs
+    since: float = 0.0
+    closed: bool = False     # its editor has ended. Still watched, but no longer listed
 
     @property
     def name(self):

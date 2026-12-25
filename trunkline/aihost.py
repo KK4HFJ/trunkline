@@ -1,11 +1,13 @@
 """Runs AI requests under the approval rules. No GUI code: the window supplies
 `ask`, `show`, `state`, and `changed`."""
+import base64
 import codecs
 import fnmatch
 import hmac
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -65,6 +67,50 @@ def plain(text):
 def visible(text):
     """Text for an approval, with anything invisible spelled out."""
     return HIDDEN.sub(lambda m: f"\\u{{{ord(m[0]):x}}}", text)
+
+
+def windows_command(command, folder, shell, mark):
+    """A command line for a Windows server that runs `command` in PowerShell, whatever the server's
+    default shell is. It goes over encoded, so no shell on the way can touch its quotes, and it
+    prints its own exit status: older Windows SSH servers always report success."""
+    script = "$ProgressPreference='SilentlyContinue'\n"
+    if folder:
+        folder = re.sub(r"^/(?=[A-Za-z]:)", "", folder).replace("/", "\\")
+        script += f"Set-Location -LiteralPath '{folder.replace(chr(39), chr(39) * 2)}' -ErrorAction Stop\n"
+    script += command + "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }"
+    line = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(
+        script.encode("utf-16-le")).decode()
+    line += {"cmd": f" & echo( & call echo {mark}:%^errorlevel%:", "powershell": f"; ''; '{mark}:' + $LASTEXITCODE + ':'",
+             "sh": f"; echo; echo {mark}:$?:"}[shell]
+    if len(line) > (8000 if shell == "cmd" else 30_000):
+        raise ValueError("That command is too long for a Windows server. Write it to a .ps1 file, then run the file.")
+    return line
+
+
+class Ending:
+    """Passes a command's output on, except the line that carries its exit status."""
+
+    def __init__(self, mark, got):
+        self.mark, self.got, self.held, self.code = mark, got, "", None
+
+    def __call__(self, text):
+        self.held += text
+        if self.code is None and (m := re.search(re.escape(self.mark) + r":(-?\d+):", self.held)):
+            self.code = int(m[1])
+            self.held = self.held[:m.start()]
+        keep = 0 if self.code is not None else 200       # the mark may come in pieces
+        if self.code is None and len(self.held) > keep and "\x1b" not in self.held[-keep - 40:-keep]:
+            self.got(self.held[:-keep])
+            self.held = self.held[-keep:]
+
+    def finish(self, code):
+        """The status to report. The blank line before the mark is ours, too."""
+        text, self.held = plain(self.held), ""
+        if self.code is not None:
+            text = text.rstrip("\n") + "\n" if text.strip("\n") else ""
+        if text:
+            self.got(text)
+        return code if self.code is None else self.code
 
 
 class Host:
@@ -436,8 +482,8 @@ class Host:
     def do_run_command(self, a, client, stop, note):
         s, command, folder = self._place(a["where"], a.get("server"), note), a["command"], a.get("folder") or ""
         limit = min(max(int(a.get("timeout") or 60), 1), 600)
-        if s and s.windows and folder:
-            raise ValueError("folder isn't supported on a Windows server. Put the full path in the command.")
+        if s and s.windows:
+            windows_command(command, folder, s.shell_kind(), "x")    # too long? Say so before asking
         self.approve(Request(client, f"{client} wants to run a command on {self._name(s)}",
                              visible(command) + (f"\n\nIn folder: {visible(folder)}" if folder else ""),
                              ("run", s and s.id), f"running ANY command on {self._name(s)}"), stop, note)
@@ -463,7 +509,12 @@ class Host:
         return f"{end}\n\n{out}"
 
     def _run_server(self, session, command, folder, until, stop, got):
-        if not session.windows:
+        ending = None
+        if session.windows:
+            mark = "trunkline-" + secrets.token_hex(8)
+            command = windows_command(command, folder, session.shell_kind(), mark)
+            got = ending = Ending(mark, got)
+        else:
             path = folder
             if folder.startswith("~"):
                 fs = session.open_fs()
@@ -491,9 +542,12 @@ class Host:
                 except TimeoutError:
                     continue
                 if not data:
-                    return ch.recv_exit_status()
+                    code = ch.recv_exit_status()
+                    return ending.finish(code) if ending else code
                 got(dec.decode(data))
         finally:
+            if ending:
+                ending.finish(None)
             ch.close()
 
     def _run_local(self, command, folder, until, stop, got):

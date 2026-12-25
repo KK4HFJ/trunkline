@@ -21,7 +21,7 @@ an AI work through it with the user's approval. Use the part that fits what you 
 - Before you update an existing copy, have them close Trunkline **and** quit Claude desktop. Claude desktop runs
   `trunkline-mcp` from the same folder, and Windows won't replace a program that is running.
 - In Claude desktop's config file, change only the `trunkline` entry, and show the whole entry with its name.
-- Untested so far: a Mac, and connecting to a Windows server. Say so if it comes up.
+- A Mac and connecting to a Windows server are tested only by GitHub's machines so far. Say so if it comes up.
 
 ## 2. Working through Trunkline
 

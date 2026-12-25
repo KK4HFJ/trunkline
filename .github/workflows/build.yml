@@ -1,0 +1,97 @@
+name: build
+
+# Makes the Windows installer and the Mac disk images, and tests each one. Started by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . "pyinstaller>=6.16"
+      - run: python packaging/collect_licenses.py
+      - run: python -m PyInstaller packaging/trunkline.spec --noconfirm --log-level WARN
+      - name: Build the installer
+        run: |
+          choco install innosetup -y --no-progress | Select-Object -Last 3
+          $v = python -c "import trunkline; print(trunkline.__version__)"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$v" packaging\trunkline.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem dist\*.exe | Format-Table Name, Length
+      - name: Install it, check it, install over it, remove it
+        run: |
+          $setup = (Get-Item dist\Trunkline-*-Windows-Setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\Programs\Trunkline"
+          foreach ($round in 1, 2) {
+            $p = Start-Process $setup "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/LOG=$env:TEMP\setup.log" -Wait -PassThru
+            if ($p.ExitCode) { Get-Content "$env:TEMP\setup.log" -Tail 40; throw "Setup ended with $($p.ExitCode)" }
+          }
+          $p = Start-Process "$app\trunkline.exe" "--check", "$env:TEMP\check.txt" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "The check never ended" }
+          Get-Content "$env:TEMP\check.txt"
+          if ($p.ExitCode) { throw "The check failed" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Trunkline.lnk")) { throw "No Start menu entry" }
+          Start-Process "$app\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          if (Test-Path "$app\trunkline.exe") { throw "It is still there after removing it" }
+          "Removed cleanly."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Trunkline-*-Windows-Setup.exe
+          compression-level: 0
+          if-no-files-found: error
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, chip: Apple-Silicon }
+          - { os: macos-15-intel, chip: Intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install . "pyinstaller>=6.16" pillow
+      - run: python packaging/collect_licenses.py
+      - run: python -m PyInstaller packaging/trunkline.spec --noconfirm --log-level WARN
+      - name: Build the disk image
+        run: |
+          v=$(python -c "import trunkline; print(trunkline.__version__)")
+          mkdir dmg && cp -R dist/Trunkline.app dmg/ && ln -s /Applications dmg/Applications
+          for i in 1 2 3; do
+            hdiutil create -volname Trunkline -srcfolder dmg -ov -format UDZO "dist/Trunkline-$v-Mac-${{ matrix.chip }}.dmg" && break
+            sleep 10
+          done
+          ls -l dist/*.dmg
+      - name: Copy it out of the disk image and check it
+        run: |
+          hdiutil attach dist/Trunkline-*.dmg -mountpoint /tmp/image -nobrowse -quiet
+          cp -R /tmp/image/Trunkline.app /Applications/
+          hdiutil detach /tmp/image -quiet
+          codesign --verify --deep --strict /Applications/Trunkline.app && echo "Signature is whole (ad hoc)."
+          /Applications/Trunkline.app/Contents/MacOS/trunkline --check /tmp/check.txt & pid=$!
+          for i in $(seq 180); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          cat /tmp/check.txt
+          wait $pid
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.chip }}
+          path: dist/Trunkline-*.dmg
+          compression-level: 0
+          if-no-files-found: error

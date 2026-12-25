@@ -149,6 +149,7 @@ class Pane(QWidget):
         self.places = {}                         # the last folder on each server
         self.path = ""
         self.ticket = 0
+        self.heading = None                      # the folder being opened, or the one on show
         self.local_pool = work.pool("local")     # each server brings a pool of its own
 
         self.where = QComboBox()
@@ -293,6 +294,7 @@ class Pane(QWidget):
         self.ticket += 1
         ticket, fs, source = self.ticket, self.fs(), self.session or self.local
         same = path is not None and path == self.path
+        self.heading = path
 
         def job():
             if fall_back and path is not None:
@@ -311,7 +313,7 @@ class Pane(QWidget):
                     for i in self.view.selectionModel().selectedRows()} if same else set()
             if select:
                 keep = {select} if isinstance(select, str) else set(select)
-            self.shown, self.path = source, r[0]
+            self.shown, self.path, self.heading = source, r[0], r[0]
             self.places[source] = r[0]
             self.edit.setText(r[0])
             self.model.set_rows(r[1])
@@ -332,6 +334,7 @@ class Pane(QWidget):
         def failed(e):
             if ticket == self.ticket:
                 self.edit.setText(self.path)
+                self.heading = self.path
                 self.info.setText(f"Can't open that folder: {e}")
         self.calm.stop()
         self.info.setStyleSheet("")
@@ -344,11 +347,15 @@ class Pane(QWidget):
         self.info.setStyleSheet(f"background:{'#1f7a3d' if good else '#a85d00'};color:white;font-weight:bold;padding:2px 6px;border-radius:3px")
         self.calm.start()
 
+    def at(self, folder):
+        """Showing this folder, and not on the way to another."""
+        return self.ready() and self.path == folder == self.heading
+
     def refresh(self):
-        if self.ready():
-            self.go(self.path)
-        else:
+        if not self.ready():
             self.switched()
+        elif self.heading == self.path:          # else the user has just opened another folder
+            self.go(self.path)
 
     def up(self):
         if self.path:
@@ -396,7 +403,7 @@ class Pane(QWidget):
         path = self.path
 
         def finish(err=None):
-            if self.path == path and self.fs() is fs:
+            if self.at(path) and self.fs() is fs:
                 self.go(path, select=None if err else select)
             if err:
                 message(self, "Trunkline", str(err))
@@ -446,6 +453,11 @@ class Pane(QWidget):
 
     def menu(self, pos):
         m = QMenu(self)
+        self.fill(m)
+        m.exec(self.view.viewport().mapToGlobal(pos))
+
+    def fill(self, m):
+        """What can be done here, for the right-click menu and the Files menu."""
         n = len(self.entries())
         for text, fn, on in (
                 ("Copy to other pane\tCtrl+Enter", lambda: self.copyWanted.emit(self), n),
@@ -469,7 +481,6 @@ class Pane(QWidget):
                 a = m.addAction(text)
                 a.setEnabled(bool(on))
                 a.triggered.connect(lambda _=False, fn=fn: fn())
-        m.exec(self.view.viewport().mapToGlobal(pos))
 
 
 def trash(path):

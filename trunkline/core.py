@@ -8,6 +8,7 @@ import secrets
 import shutil
 import stat
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +57,7 @@ class Session:
     def __init__(self, host, port, user, password=None, key_file=None,
                  passphrase=None, ask_host_key=lambda *a: False):
         self.id = f"{user}@{host}:{port}"        # the same as Site.id
+        self.shells = []                         # process ids that belong to a tab
         self.address = f"{user}@{host}" + (f":{port}" if port != 22 else "")
         self.name_it("")
         self.client = paramiko.SSHClient()
@@ -121,6 +123,14 @@ class Session:
             return ""
         return name if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}", name) else ""
 
+    def shell_kind(self):
+        """Which shell a Windows server hands commands to: "cmd", "powershell", or "sh"."""
+        if not getattr(self, "_shell", None):
+            _, out, _ = self.client.exec_command("echo %OS%-$PSHOME", timeout=30)
+            said = out.read(500).decode("utf-8", "replace")
+            self._shell = "powershell" if ":\\" in said else "cmd" if "Windows_NT" in said else "sh"
+        return self._shell
+
     def open_fs(self):
         """One more SFTP channel, for work that must not share the panes' own."""
         fs = RemoteFS(self.client.open_sftp(), self)
@@ -131,12 +141,74 @@ class Session:
     def shell(self, cols=80, rows=24):
         return self.client.invoke_shell("xterm-256color", cols, rows)
 
+    def find_shell(self):
+        """The process id of the terminal opened last, or None. Only a Linux server can say.
+        Call it on the thread that opens the terminals, once for each, in the same order."""
+        for wait in (0, .2, .5, 1, 2):
+            time.sleep(wait)
+            _, out, _ = self.client.exec_command(f"exec sh -c '{SHELLS}'", timeout=15)
+            # A login shell's name starts with a dash. An AI's command has a terminal too, but no dash.
+            found = re.findall(r"^(\d+) (\d+) -", out.read(100_000).decode("utf-8", "replace"), re.M)
+            found = [pid for _, pid in sorted((int(b), int(a)) for a, b in found) if pid not in self.shells]
+            if found:
+                self.shells.append(found[0])
+                return found[0]
+        return None
+
+    def shell_folder(self, pid):
+        """The folder that shell is in now. Uses the file panes' channel, so call it on their thread."""
+        path = self.browse.sftp.readlink(f"/proc/{pid}/cwd") or ""
+        return path if path.startswith("/") and not path.endswith(" (deleted)") else ""
+
     def alive(self):
         t = self.client.get_transport()
         return bool(t and t.is_active())
 
     def close(self):
         self.client.close()
+
+
+# Every process with a terminal that this login's sshd started: process id, start time, name.
+# On one line and without a single quote, because any shell may have to pass it on.
+SHELLS = (r'''p=$PPID; c=; read -r c </proc/$p/comm; case $c in ""|sshd*|dropbear*) ;; '''
+          r'''*) read -r s </proc/$p/stat; set -- ${s##*) }; p=$2;; esac; '''
+          r'''for f in /proc/[0-9]*; do s=; read -r s <$f/stat || continue; n=${s%% *}; set -- ${s##*) }; '''
+          r'''if [ "$2" = "$p" ] && [ "$5" != 0 ]; then shift 19; a=; read -r a <$f/cmdline; echo "$n $1 $a"; fi; '''
+          r'''done 2>/dev/null''')
+
+FOLLOW = "# Trunkline: tell the file pane which folder this shell is in"
+FOLLOW_BASH = FOLLOW + r"""
+__trunkline_cwd() { local p=${PWD//%/%25}; printf '\e]7;file://%s%s\a' "$HOSTNAME" "${p// /%20}"; }
+case "$TERM" in linux|dumb) ;; *) PROMPT_COMMAND+=${PROMPT_COMMAND:+$'\n'}__trunkline_cwd ;; esac
+"""
+FOLLOW_ZSH = FOLLOW + r"""
+__trunkline_cwd() { local p=${PWD//\%/%25}; printf '\e]7;file://%s%s\a' "$HOST" "${p// /%20}"; }
+case "$TERM" in linux|dumb) ;; *) precmd_functions+=(__trunkline_cwd) ;; esac
+"""
+
+
+def follow_setup(session, home=None):
+    """Have the server's shell report its folder at each prompt. Adds a few lines to the end of its
+    startup file, once. Returns that file's path."""
+    _, out, _ = session.client.exec_command('echo "$SHELL"', timeout=15)
+    shell = posixpath.basename(out.read(300).decode("utf-8", "replace").strip())
+    if shell not in ("bash", "zsh"):
+        raise OSError(f"This works with bash and zsh. The server uses {shell or 'something else'}.")
+    text = (FOLLOW_BASH if shell == "bash" else FOLLOW_ZSH).encode()
+    fs = session.open_fs()
+    try:
+        path = posixpath.join(home or fs.home(), f".{shell}rc")
+        try:
+            with fs.sftp.open(path, "rb") as f:
+                old = f.read()
+        except FileNotFoundError:
+            old = b""
+        if FOLLOW.encode() not in old:
+            with fs.sftp.open(path, "ab") as f:
+                f.write((b"" if not old or old.endswith(b"\n") else b"\n") + (b"\n" if old else b"") + text)
+    finally:
+        fs.close()
+    return path
 
 
 def explain(error, password, key_file):

@@ -8,11 +8,26 @@ Trunkline puts a dual-pane file manager and tabbed terminals, local and remote, 
 
 ![Trunkline logged in to three servers: files from two of them side by side, and a terminal tab for each below](docs/trunkline.png)
 
-> **Status:** tested on Windows 11, Linux, and Raspberry Pi 5. Two things should work but are untested: running it on a Mac, and connecting to a Windows server. If you try either one, please open an issue with your system version and what happened.
+> **Status:** tested on Windows 11, Linux, and Raspberry Pi 5. On a Mac, and against Windows Server 2022 and 2025, it is tested on GitHub's own machines but hasn't had everyday use by a person. If you use either one, please open an issue with your system version and how it went.
 
-## Install and run
+## Install
 
-Needs Python 3.10 or newer. Download this repository (green **Code** button, **Download ZIP**), extract it, and open a terminal in that folder:
+Get the file for your computer from the [Releases page](https://github.com/KK4HFJ/trunkline/releases). It includes
+everything, so you don't need Python.
+
+- **Windows 10 or 11:** `Trunkline-…-Windows-Setup.exe`. It installs for you alone and doesn't need an administrator.
+- **Mac, macOS 13 or newer:** `Trunkline-…-Mac-Apple-Silicon.dmg` for an M1 or newer, `Trunkline-…-Mac-Intel.dmg` for
+  an older Mac. Open it and drag Trunkline to Applications.
+
+These files aren't signed, because signing certificates cost money every year, so the first start brings a warning.
+On Windows, choose **More info**, then **Run anyway**. On a Mac, try to open it once, then go to **System Settings**,
+**Privacy & Security**, and choose **Open Anyway**. If a work computer blocks it, ask your administrator.
+
+Before you update on Windows, close Trunkline and quit Claude desktop, or let Setup close them.
+
+## Or run it from the source
+
+This is the way on Linux and Raspberry Pi. Needs Python 3.10 or newer. Download this repository (green **Code** button, **Download ZIP**), extract it, and open a terminal in that folder:
 
 **Windows (PowerShell)**
 
@@ -44,12 +59,13 @@ On Debian, Ubuntu, or Raspberry Pi OS, `sudo apt install python3-venv libxcb-cur
 
 - **Label** in the Connect box is only a label for the tabs and the site list. Trunkline never tries to connect to it; it always connects to **Host or IP address**. Left empty, the server's own name is shown.
 - Drag between panes, or drag in from Explorer, Finder, or your Linux file manager.
-- Right-click for Compress or encrypt, Extract, and Open terminal here.
+- Right-click, or use the **Files** menu, for Compress or encrypt, Extract, and Open terminal here.
+- The **Connections** menu lists your saved servers. One click connects.
 - **Connect…** again adds another server. Each one keeps its color on its tabs and in the panes' lists.
 - The list at the top of each pane picks what it shows: this computer or any connected server. A pane remembers its last folder on each.
 - Copying from one server to another passes through your computer. The servers don't need to reach each other.
 - **+** at the right of the tabs opens another terminal, on this computer or on any connected server, with no new login.
-- **Split view** on: files above, terminals below. Off: Files is a tab like the others.
+- **View**, **Terminal** checked: terminals below the files. Unchecked: the files fill the window, and each terminal is a full-size tab next to them.
 - Ctrl+PgUp and Ctrl+PgDown step through the tabs. Ctrl+Shift+T opens another terminal like the current one.
 - Typing `exit` in the last terminal on a server logs out of that server. Closing its tab does not.
 - In the terminal, selecting copies and right-click pastes, as in PuTTY. Ctrl+Shift+C and Ctrl+Shift+V also work.
@@ -73,9 +89,13 @@ Double-click it. Trunkline fetches a copy, opens it in your editor, and sends it
 
 ## Make the file pane follow `cd`
 
-The server's shell has to report its folder. For bash, add this to `~/.bashrc` on the server:
+With **Pane follows terminal** checked in the **Terminal** menu, `cd` in a server's terminal takes the file pane along.
+On a Linux server this needs no setup: Trunkline looks up the shell's folder on the login it already has. It follows
+the shell itself, not a second one started inside it by `sudo -i`, `tmux`, or `ssh`.
 
-    PROMPT_COMMAND='printf "\e]7;file://%s%s\a" "$HOSTNAME" "${PWD// /%20}"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+On other systems, such as a Mac or BSD server, the shell has to report its folder. If the menu says **(set up…)**,
+click it, and Trunkline offers to add a few lines to the end of `~/.bashrc` or `~/.zshrc` on that server. To undo it,
+delete the lines under `# Trunkline:` there. It isn't available on a Windows server yet.
 
 ## Connecting to a Windows computer
 
@@ -86,16 +106,16 @@ Windows includes an SSH server, turned off by default. In an administrator Power
     Set-Service sshd -StartupType Automatic
 
 - **Windows 10 (1809 or later), 11, Server 2019, Server 2022:** all three lines.
-- **Server 2025:** already installed, so skip the first line.
+- **Server 2025:** already installed, so skip the first line. An account that isn't an administrator must also be in the server's **OpenSSH Users** group.
 - **Server 2016 and older:** not built in. Microsoft's Win32-OpenSSH release on GitHub is the usual route.
 
-The terminal opens in `cmd`. To get PowerShell instead:
+An AI's commands always run in PowerShell there. The terminal opens in `cmd`. To get PowerShell instead:
 
     New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -PropertyType String -Force -Value C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
 
 ## Letting an AI use it
 
-**AI setup…** shows what to paste for Claude desktop, Claude Code, or n8n. **AI access** turns it on, and it is off whenever Trunkline starts or the connection changes.
+In the **AI** menu, **AI setup…** shows what to paste for Claude desktop, Claude Code, or n8n. **Turn on AI access** starts it. It is off whenever Trunkline starts or the connection changes.
 
 | The AI wants to | What happens |
 |---|---|
@@ -126,8 +146,8 @@ Trunkline can carry n8n's requests back through the SSH login. Nothing is opened
 
        sudo ufw allow from 172.16.0.0/12 to 172.17.0.1 port 47321 proto tcp
 
-3. Connect Trunkline to the server, open **AI setup…**, choose **n8n on the server**, and tick the box.
-4. Turn on **AI access**. The light at the bottom should say "with tunnel".
+3. Connect Trunkline to the server, open **AI**, **AI setup…**, choose **n8n on the server**, and tick the box.
+4. Choose **AI**, **Turn on AI access**. The light at the bottom should say "with tunnel".
 5. Put the endpoint and token in n8n's MCP Client Tool node.
 
 Trunkline closes the tunnel if the server would open the port to every network it is on. The tunnel works only while Trunkline is connected and AI access is on.

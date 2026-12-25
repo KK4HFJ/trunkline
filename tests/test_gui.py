@@ -256,6 +256,12 @@ def test_edit_in_own_editor(qapp, server, tmp_path, monkeypatch):
     f.write_text("theirs, longer\n"); press("Leave"); save("mine\n"); until(lambda: clicks); assert "changed on the server" in clicks[0] and f.read_text() == "theirs, longer\n"; until(lambda: "1 not on the server" in w.edits.button.text())
     press("Replace"); save("mine again\n"); until(lambda: f.read_text() == "mine again\n" and not e.busy); assert len(clicks) == 2 and "not on" not in w.edits.button.text()
     # saved while offline, sent after connecting again
+    # an editor that has ended: no longer listed or asked about, still watched. A quick end proves nothing.
+    class Prog: args = ["ed"]; code = None; poll = lambda self: self.code
+    e.program, e.editor, e.since = Prog(), "ed", time.monotonic(); e.program.code = 0; w.edits.gone(); assert not e.closed and w.edits.listed() == [e] and e.program is None
+    e.program = p = Prog(); e.since -= 60; w.edits.gone(); assert not e.closed; p.code = 0; w.edits.gone(); assert e.closed and not w.edits.button.isVisible(); n = len(said); keep = w.edits.items; assert w.edits.listed() == [] and w.edits.clock.isActive()
+    save("still here\n"); until(lambda: f.read_text() == "still here\n" and not e.busy); assert not e.closed and w.edits.button.isVisible()
+    answer[0] = A.B.Cancel; assert not w.edits.may_close() and e.path in said[-1][1] and "nothing is lost" in said.pop()[1]; answer[0] = A.B.Yes; save("mine again\n"); until(lambda: f.read_text() == "mine again\n" and not e.busy)
     w.disconnect_(); save("offline\n"); until(lambda: "not on the server" in w.edits.button.text()); assert "this computer only" in w.active.info.text() and f.read_text() == "mine again\n"
     w.connect_to(site, ""); until(lambda: f.read_text() == "offline\n" and not e.busy); assert not said or {t for t, _ in said} == {"New server"}
     # a save the server refuses keeps the local version and says where it is
@@ -286,15 +292,33 @@ def test_three_servers(qapp, server, tmp_path_factory, tmp_path, monkeypatch):
     # each shell is on its own server, and only the front one moves a pane, on its own server
     for t, s in zip(ts, srv): until(lambda: t.bridge.is_ready); t.bridge.input("echo P-$SSH_CONNECTION\r"); until(lambda: f"127.0.0.1 {s[0]}" in js(t, SCREEN))
     osc = f"printf '\\e]7;file://x{tmp_path}\\a'; echo do''ne\r"; w.show_tab(ts[0]); ts[1].bridge.input(osc); until(lambda: "done" in js(ts[1], SCREEN)); ts[0].bridge.input(osc); until(lambda: w.left.path == str(tmp_path)); assert w.right.path == str(dirs[1])
+    # a shell that says nothing: its folder is looked up, for the right one of two on a server
+    odd = dirs[2] / "50% off \u00e9 here"; odd.mkdir(); w.new_remote(C1); until(lambda: len(w.terms(True)) == 4); c2 = w.terms(True)[-1]; until(lambda: c2.pid and ts[2].pid and c2.bridge.is_ready); assert c2.pid != ts[2].pid
+    for t in (c2, ts[2]): w.show_tab(t); pid = js(t, "1") and t.pid; t.bridge.input("echo I-am-$$-\r"); until(lambda: f"I-am-{pid}-" in js(t, SCREEN))
+    w.right.show_session(C1); until(lambda: w.right.ready()); QTest.qWait(600); before = w.right.path; w.show_tab(c2); c2.bridge.input(f"cd '{odd}'\r"); until(lambda: w.right.path == str(odd)); assert before != str(odd)
+    w.right.go(str(dirs[2])); until(lambda: w.right.path == str(dirs[2])); c2.bridge.input("echo st''ay\r"); until(lambda: "\nstay" in js(c2, SCREEN)); QTest.qWait(700); assert w.right.path == str(dirs[2])
+    c2.bridge.input("sleep 1; cd /; echo\r"); until(lambda: w.right.path == "/"); w.close_tab(c2); w.right.go(str(dirs[2])); until(lambda: w.right.path == str(dirs[2])); w.right.show_session(B1); until(lambda: w.right.ready()); w.right.go(str(dirs[1])); until(lambda: w.right.path == str(dirs[1]))
+    # a server that can't say: the box says so, and offers to put it right
+    C1.follows = False; ts[2].pid = None; monkeypatch.setattr(C1, "find_shell", lambda: None)
+    A1.follows = True; w.show_tab(ts[2]); C1.since -= 10; w.buttons(); assert w.follow.text() == "Pane follows terminal (set up…)"; asked = []; monkeypatch.setattr(core, "follow_setup", lambda s: asked.append(s) or "~/.bashrc"); n = len(w.terms(True)); w.follow.trigger(); assert w.follow.isChecked() and "Cellar's shell" in said[-1][1]
+    until(lambda: asked == [C1] and len(w.terms(True)) == n + 1); w.close_tab(w.tabs.currentWidget()); w.show_tab(ts[0]); assert w.follow.text() == "Pane follows terminal"; w.follow.trigger(); assert not w.follow.isChecked() and asked == [C1]; w.follow.trigger()
     # another shell on the one in front; connecting twice makes a shell, not a login
     w.new_like_current(); until(lambda: len(w.terms(True)) == 4); assert w.tabs.currentWidget().title == "Attic (2)" and w.tabs.currentWidget().session is A1
     w.connect_to(sites.Site("127.0.0.1", srv[1][0], "root", srv[1][1]), ""); until(lambda: len(w.terms(True)) == 5); assert len(w.sessions) == 3 and w.tabs.currentWidget().session is B1
     m = A.QMenu(); w.fill_menu(m); assert [a.text() for a in m.actions()][:3] == [f"Terminal on {n}" for n in names]
+    # opening another folder wins over a job that finishes behind it
+    (dirs[1] / "junk").write_text("x"); w.right.go(str(dirs[1])); until(lambda: w.right.ready() and "junk" in [e.name for e in w.right.model.rows]); pick(w.right, "junk"); w.right.delete(); w.right.go(str(tmp_path)); w.right.refresh(); until(lambda: w.right.path == str(tmp_path) and not (dirs[1] / "junk").exists()); QTest.qWait(400); assert w.right.path == str(tmp_path); w.right.go(str(dirs[1])); until(lambda: w.right.path == str(dirs[1]))
+    # the menus say what is true now, and no key in them is taken from the shell
+    say = lambda n: (w.menus[n].aboutToShow.emit(), [x.text() for x in w.menus[n].actions() if x.text()])[1]; w.show_tab(ts[2])
+    assert list(w.menus) == ["Connections", "Files", "Terminal", "View", "AI", "Help"] and [t for t in say("Connections") if t.startswith("Dis")] == [f"Disconnect {n}" for n in names] and not [t for t in say("Connections") if t.startswith("Connect to")]
+    w.right.view.setFocus(); w.set_active(w.right); pick(w.right, "Barn.txt"); assert say("Files")[:2] == ["Barn: 1 selected", "Copy to other pane\tCtrl+Enter"] and say("Terminal")[:3] == [f"Terminal on {n}" for n in names] and "Pane follows terminal" in "".join(say("Terminal")) and say("View")[0] == "Terminal" and say("AI")[0] == "Turn on AI access"
+    every = [x for m in w.menus.values() for x in m.actions()] + [m.menuAction() for m in w.menus.values()]; assert not [x.text() for x in every if not x.shortcut().isEmpty() or "&" in x.text().replace("&&", "")]
+    sites.put_site(sites.Site("192.0.2.9", 22, "x", name="Shed & Co")); tried = []; monkeypatch.setattr(w, "connect_to", lambda s, p, **k: tried.append(s.name)); say("Connections"); [x for x in w.menus["Connections"].actions() if "Shed" in x.text()][0].trigger(); assert tried == ["Shed & Co"]; del w.connect_to
     # a folder that has gone since: home instead of an error
     import shutil; w.right.where.setCurrentIndex(3); until(lambda: w.right.ready() and w.right.path == str(dirs[2])); w.right.where.setCurrentIndex(2); until(lambda: w.right.ready()); shutil.rmtree(dirs[2]); w.right.where.setCurrentIndex(3); until(lambda: w.right.ready()); assert w.right.path == A1.browse.home()
     # the login drops while the question is on screen: nothing of the same name goes from this computer or another server
     w.right.go(str(dirs[1])); until(lambda: w.right.path == str(dirs[1]) and w.right.ready()); pick(w.right, "Barn.txt"); assert w.right.session is C1
-    hook[0] = lambda title: title == "Delete" and w.disconnect_(C1); gone = []; monkeypatch.setattr(panes, "trash", lambda p: gone.append(p)); w.right.delete(); hook[0] = None; assert "Cellar" in [x for t, x in said if t == "Delete"][0]
+    hook[0] = lambda title: title == "Delete" and w.disconnect_(C1); gone = []; monkeypatch.setattr(panes, "trash", lambda p: gone.append(p)); w.right.delete(); hook[0] = None; assert "Cellar" in [x for t, x in said if t == "Delete"][-1]
     until(lambda: any(t == "Trunkline" for t, _ in said)); assert (dirs[1] / "Barn.txt").exists() and not gone and not w.right.is_remote()
     assert w.sessions == [A1, B1] and not ts[2].live() and ts[0].live() and ts[1].live() and w.left.session is A1 and w.left.path == str(tmp_path) and w.right.where.count() == 3
     # a dead link ends its own shells only, and `exit` in the last shell logs out of that server only

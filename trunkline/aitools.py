@@ -49,8 +49,7 @@ TOOLS = [
     _tool("run_command", "Run a command",
           "Run one shell command and return its output and exit status. The user approves it first and sees it run. "
           "Nothing can answer prompts, so use flags such as -y and sudo -n. Each call starts a new shell: "
-          "a cd does not carry over. On the server it is bash or sh (or the default shell on a Windows server). "
-          "On a Windows computer 'local' is PowerShell.",
+          "a cd does not carry over. It is bash or sh, or PowerShell on a Windows computer or server.",
           {"where": WHERE, "server": SERVER, "command": {"type": "string"}, "folder": {"type": "string", "description": "Folder to run in."},
            "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Seconds. Default 60."}},
           ["where", "command"], destroy=True),

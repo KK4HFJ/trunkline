@@ -87,7 +87,7 @@ def test_terminal(s, box):
     a, b = s.shell(), s.shell(); a.send(b"echo one-%OS%\r"); assert "one-Windows_NT" in screen(a, b"one-Windows_NT"); a.resize_pty(120, 40)
     from types import SimpleNamespace as NS
     from trunkline import app as A
-    A.Window.cd_in(NS(statusBar=None), NS(bridge=NS(send=lambda t: b.send(t.encode())), session=s), box); b.send(b"cd\r"); want = box.lstrip("/").replace("/", "\\"); screen(b, want.encode()); a.close(); b.close()
+    A.Window.cd_in(NS(statusBar=None), NS(bridge=NS(send=lambda t: b.send(t.encode())), session=s), box); b.send(b"cd\r"); want = box.lstrip("/").replace("/", "\\"); screen(b, want.encode()); b.send(b"cd \\\r"); time.sleep(1); a.close(); b.close(); time.sleep(1)
 
 
 @pytest.fixture
@@ -99,9 +99,12 @@ def test_ai(s, box, ai):
     c = lambda tool, **a: ai.call(tool, {"where": "server", **a}, "T"); assert "(Windows)" in ai.call("status", {}, "T")[0]
     f = s.browse.join(box, "n.txt"); assert not c("write_file", path=f, content="a\nb\n")[1] and c("read_file", path=f) == ("a\nb\n", False) and len(ai.asked) == 1
     assert not c("write_file", path=f, content="a\nB\n", overwrite=True)[1] and "    2 - b\n    2 + B" in ai.asked[-1].detail and "n.txt" in c("list_files", path=box)[0]
-    text, bad = c("run_command", command='echo "two words" & ver & exit 3'); print(repr(text)); assert not bad and text.startswith("Exit status 3") and '"two words"' in text and "Microsoft Windows" in text and "\x1b" not in text
+    text, bad = c("run_command", command='Write-Output "two words"; cmd /c ver; exit 3'); print(repr(text)); assert not bad and text.startswith("Exit status 3") and "two words\n" in text and "trunkline-" not in text and "Microsoft Windows" in text and "\x1b" not in text
     text, bad = c("run_command", command="ping -n 60 127.0.0.1", timeout=3); assert text.startswith("Stopped after 3 seconds"); time.sleep(3); left = c("run_command", command="tasklist")[0].lower(); print("ping left running:", "ping.exe" in left); assert "ping.exe" not in left
-    assert c("run_command", command="dir", folder=box)[1]
+    text, bad = c("run_command", command="(Get-ChildItem).Name; $PWD.Path", folder=box); assert text.startswith("Exit status 0") and "n.txt" in text and box.rsplit("/", 1)[1] in text
+    for cmd, code in (("cmd /c exit 7", 7), ("Get-Item C:\\nope", 1), ("this is not a command", 1), ("'last'", 0), ("if (", 1)): text, _ = c("run_command", command=cmd); assert text.startswith(f"Exit status {code}\n"), (cmd, text)
+    text, _ = c("run_command", command="1..3000 | % { \"line $_ \" + ('x' * 150) }"); n = text.count("line "); print("lines back:", n); assert n == 3000 or "middle left out" in text; assert "line 3000 " in text and "trunkline-" not in text
+    n = len(ai.asked); assert "too long" in c("run_command", command="#" + "x" * 9000)[0] and len(ai.asked) == n
 
 
 @pytest.mark.parametrize("who", ["tluser", "tladmin"])
@@ -124,7 +127,7 @@ def test_powershell_as_the_shell():
         from trunkline import app as A
         A.Window.cd_in(NS(statusBar=None), NS(bridge=NS(send=lambda t: a.send(t.encode())), session=s), "/C:/Windows/System32"); a.send(b"echo ('at:' + (pwd).Path)\r"); screen(a, rb"at:C:\Windows\System32")
         h = aihost.Host(lambda r, stop: "once", lambda t: None, lambda: {"sessions": [s], "roots": []}, lambda: None); h.stop_flag = threading.Event()
-        text, bad = h.call("run_command", {"where": "server", "command": "Write-Output \"two words\"; Get-ChildItem C:\\Windows\\win.ini | Select-Object -Expand Name; exit 4"}, "T"); print(repr(text)); assert text.startswith("Exit status 4") and "two words" in text and "win.ini" in text; h.stop_flag.set()
+        text, bad = h.call("run_command", {"where": "server", "command": "Write-Output \"two words\"; Get-ChildItem C:\\Windows\\win.ini | Select-Object -Expand Name; exit 4"}, "T"); print(repr(text)); assert text.startswith("Exit status 4") and "two words\n" in text and "win.ini" in text; h.stop_flag.set()
     finally: s.close(); subprocess.run(["reg", "delete", key, "/v", "DefaultShell", "/f"], check=True)
 
 

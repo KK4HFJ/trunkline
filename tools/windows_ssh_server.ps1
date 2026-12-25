@@ -19,6 +19,8 @@ foreach ($who in "tluser", "tladmin") {
     New-LocalUser $who -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -PasswordNeverExpires | Out-Null
     $group = if ($who -eq "tladmin") { "S-1-5-32-544" } else { "S-1-5-32-545" }
     Add-LocalGroupMember -SID $group -Member $who
+    # Server 2025 lets in only administrators and this group.
+    if (Get-LocalGroup "OpenSSH Users" -ErrorAction SilentlyContinue) { Add-LocalGroupMember "OpenSSH Users" $who }
     "$($who.ToUpper())_PASSWORD=$pw" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 }
 "TRUNKLINE_WINDOWS_SSH=127.0.0.1" | Out-File $env:GITHUB_ENV -Append -Encoding utf8

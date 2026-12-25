@@ -51,3 +51,15 @@ def test_shortcut(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path)); monkeypatch.setattr(shortcut, "_program", lambda: tmp_path)
     assert "app menu" in shortcut.make() and "Name=Trunkline" in (tmp_path / "applications/trunkline.desktop").read_text()
     for n, head in (("icon.png", b"\x89PNG"), ("icon.ico", b"\0\0\1\0")): assert (shortcut.ASSETS / n).read_bytes()[:4] == head
+
+
+def test_exit_status_line():
+    from trunkline.aihost import Ending, windows_command
+    import base64
+    for size in (1, 7, 5000):                    # however it is cut up on the way
+        out = []; e = Ending("trunkline-ab12", out.append); text = "one\r\ntwo" + "y" * 900 + "\r\n\r\ntrunkline-ab12:-1073741510:\r\n"
+        for i in range(0, len(text), size): e(text[i:i + size])
+        assert e.finish(0) == -1073741510 and "".join(out).replace("\r", "") == "one\ntwo" + "y" * 900 + "\n"
+    out = []; e = Ending("trunkline-ab12", out.append); e("cut off"); assert e.finish(None) is None and out == ["cut off"]
+    out = []; e = Ending("trunkline-ab12", out.append); e("\r\ntrunkline-ab12:0:\r\n"); assert e.finish(5) == 0 and out == []
+    line = windows_command("echo 'a \"b\"'", "/C:/it's here", "cmd", "M"); body = base64.b64decode(line.split()[4]).decode("utf-16-le"); assert "-LiteralPath 'C:\\it''s here'" in body and "echo 'a \"b\"'" in body

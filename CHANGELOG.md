@@ -2,6 +2,23 @@
 
 All notable changes to Trunkline, newest first.
 
+## 0.10.0 (2026-12-25)
+
+- A menu bar: **Connections**, **Files**, **Terminal**, **View**, **AI**, and **Help**. Connections lists your saved
+  servers, and one click connects. The toolbar keeps only the buttons used most.
+- The "Split view" checkbox is now **Terminal**, in the View menu.
+- Fixed: **Pane follows terminal** did nothing on most servers, because their shells don't report their folder. On a
+  Linux server Trunkline now looks it up, with no setup. Elsewhere it says so, and offers to add the lines it needs.
+- Closing Trunkline no longer asks about a server file once its editor is closed. When it does ask, it names the
+  files and says whether every save is on the server.
+- An installer for Windows, and disk images for Mac.
+- `trunkline --check` tests an installed copy: the window, a terminal, the AI helper, keys, encrypted ZIP files,
+  editors, and the password store.
+- Fixed on a Windows server: a failed command was reported to an AI as having worked, and quotes were lost where
+  PowerShell is the default shell. An AI's commands there now always run in PowerShell.
+- Fixed: a delete or copy that finished late could take a pane back to the folder you had just left.
+- Tested against Windows Server 2022 and 2025.
+
 ## 0.9.0 (2026-12-25)
 
 - **Move to other pane**, on the right-click menu under Copy, and on Ctrl+Shift+Enter or F6. It works between
