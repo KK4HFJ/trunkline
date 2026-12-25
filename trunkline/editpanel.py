@@ -73,7 +73,7 @@ class Edits(QObject):
     def open(self, pane, path):
         if not pane.is_remote():
             return self.start(path)
-        session, site = self.w.session, self.w.site.id
+        session, site = pane.session, pane.session.id
         if (site, path) in self.opening:
             return
         self.opening.add((site, path))
@@ -117,8 +117,8 @@ class Edits(QObject):
                 self.send(e)
 
     def send(self, e, force=False):
-        session = self.w.session
-        if session is None or session.browse is None or self.w.site.id != e.site:
+        session = self.w.login(e.site)
+        if session is None or session.browse is None:
             e.tried = editing.digest(e.read())
             self.refresh()
             return self.tell(f"{e.name} is saved on this computer only. It goes to the server when you "
@@ -137,7 +137,7 @@ class Edits(QObject):
             self.refresh()
             folder = e.path.rsplit("/", 1)[0] or "/"
             said = f"\u2713 Saved {e.name} to {session.title}"
-            shown = [p for p in (self.w.left, self.w.right) if p.is_remote() and p.path == folder]
+            shown = [p for p in (self.w.left, self.w.right) if p.session is session and p.path == folder]
             for p in shown:
                 p.go(folder, select=e.name, said=said)
             self.w.statusBar().showMessage(said, 8000)
@@ -149,7 +149,7 @@ class Edits(QObject):
             except OSError:
                 pass
             self.refresh()
-            if self.w.session is not session:    # the link dropped halfway
+            if session not in self.w.sessions:    # the link dropped halfway
                 return self.tell(f"{e.name} didn't reach the server. It goes when you connect again.", good=False)
             if isinstance(x, editing.Conflict):
                 return self.settle(e, x.args[1])
@@ -169,10 +169,10 @@ class Edits(QObject):
         if box.clickedButton() is use:
             self.send(e, force=True)
 
-    def back_online(self):
+    def back_online(self, session):
         """Send what was saved while the connection was down."""
         for e in self.items:
-            if e.site == self.w.site.id and not e.busy and e.unsent():
+            if e.site == session.id and not e.busy and e.unsent():
                 self.send(e)
 
     # -- saying so

@@ -134,23 +134,26 @@ class Pane(QWidget):
     status = Signal(str)
     editWanted = Signal(object, str)             # this pane, a file in it
     editorWanted = Signal()
+    moved = Signal(object)                       # it now shows another computer
 
     archiveWanted = Signal(object, str)
     clipCopy = Signal(object)
     clipPaste = Signal(object)
 
-    def __init__(self, remote_pool, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.local = LocalFS()
-        self.session = None
+        self.sessions = []                       # every server this pane could show
+        self.shown = None                        # whose files are listed: a session, or self.local
+        self.places = {}                         # the last folder on each server
         self.path = ""
         self.ticket = 0
-        self.local_pool, self.remote_pool = work.pool("local"), remote_pool   # one thread per channel
+        self.local_pool = work.pool("local")     # each server brings a pool of its own
 
         self.where = QComboBox()
         self.where.addItem("This computer")
         self.where.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.where.currentIndexChanged.connect(lambda _: self.go(None))
+        self.where.currentIndexChanged.connect(lambda _: self.switched())
         self.edit = QLineEdit()
         self.edit.setAccessibleName("Folder path")
         self.edit.returnPressed.connect(lambda: (self.go(self.edit.text()), self.view.setFocus()))
@@ -226,8 +229,18 @@ class Pane(QWidget):
         return super().eventFilter(obj, ev)
 
     # -- where we are
+    @property
+    def session(self):
+        """The server this pane is on, or None for this computer."""
+        i = self.where.currentIndex()
+        return self.sessions[i - 1] if 0 < i <= len(self.sessions) else None
+
     def is_remote(self):
-        return self.where.currentIndex() == 1 and self.session is not None
+        return self.session is not None
+
+    def ready(self):
+        """False while the list still belongs to the place this pane was on before."""
+        return self.shown is (self.session or self.local)
 
     def fs(self):
         return self.session.browse if self.is_remote() else self.local
@@ -236,37 +249,55 @@ class Pane(QWidget):
         return self.session.transfer if self.is_remote() else self.local
 
     def pool(self):
-        return self.remote_pool if self.is_remote() else self.local_pool
+        return self.session.pool if self.is_remote() else self.local_pool
 
-    def set_session(self, session):
-        """Offer the server in this pane, or drop back to local."""
-        was_remote = self.is_remote()
+    def set_sessions(self, sessions, name, icon):
+        """Offer these servers. A pane whose server is gone drops back to this computer."""
+        now = self.session
+        sessions = [s for s in sessions if s.browse]
         self.where.blockSignals(True)
-        self.where.setCurrentIndex(0)
         while self.where.count() > 1:
             self.where.removeItem(1)
-        self.session = session if session and session.browse else None
-        if self.session:
-            self.where.addItem(session.title)
-            self.where.setItemData(1, session.label, Qt.ItemDataRole.ToolTipRole)
+        self.sessions = sessions
+        for s in sessions:
+            self.where.addItem(icon(s), name(s))
+            self.where.setItemData(self.where.count() - 1, s.label, Qt.ItemDataRole.ToolTipRole)
+        self.where.setCurrentIndex(sessions.index(now) + 1 if now in sessions else 0)
         self.where.blockSignals(False)
-        if was_remote:
-            self.go(None)
+        self.places = {k: v for k, v in self.places.items() if k is self.local or k in sessions}
+        if now and now not in sessions:
+            self.switched()
 
-    def show_remote(self, path=None):
-        if self.session:
+    def show_session(self, session, path=None):
+        if session in self.sessions:
             self.where.blockSignals(True)
-            self.where.setCurrentIndex(1)
+            self.where.setCurrentIndex(self.sessions.index(session) + 1)
             self.where.blockSignals(False)
-            self.go(path)
+            self.switched(path)
 
-    def go(self, path, select=None, said=""):
+    def switched(self, path=None):
+        """Another place is chosen. Empty the list at once, so that nothing in it
+        can be taken for a file on the new one."""
+        if not self.ready():
+            self.path = ""
+            self.edit.clear()
+            self.model.set_rows([])
+        self.go(path or self.places.get(self.session or self.local), fall_back=path is None)
+        self.moved.emit(self)
+
+    def go(self, path, select=None, said="", fall_back=False):
         self.ticket += 1
-        ticket, fs = self.ticket, self.fs()
+        ticket, fs, source = self.ticket, self.fs(), self.session or self.local
         same = path is not None and path == self.path
 
         def job():
-            real = fs.home() if path is None else fs.real(path)
+            if fall_back and path is not None:
+                try:
+                    real = fs.real(path)
+                    return real, fs.listdir(real)
+                except OSError:                  # that folder is gone, so start at home
+                    pass
+            real = fs.home() if path is None or fall_back else fs.real(path)
             return real, fs.listdir(real)
 
         def done(r):
@@ -276,10 +307,11 @@ class Pane(QWidget):
                     for i in self.view.selectionModel().selectedRows()} if same else set()
             if select:
                 keep = {select} if isinstance(select, str) else set(select)
-            self.path = r[0]
+            self.shown, self.path = source, r[0]
+            self.places[source] = r[0]
             self.edit.setText(r[0])
             self.model.set_rows(r[1])
-            self.view.setColumnHidden(3, not self.fs().has_modes)   # Windows has no such modes
+            self.view.setColumnHidden(3, not fs.has_modes)   # Windows has no such modes
             sel, first = self.view.selectionModel(), None
             found = [self.model.index(i, 0) for i, e in enumerate(self.model.rows) if e.name in keep]
             if select and found:
@@ -309,7 +341,10 @@ class Pane(QWidget):
         self.calm.start()
 
     def refresh(self):
-        self.go(self.path)
+        if self.ready():
+            self.go(self.path)
+        else:
+            self.switched()
 
     def up(self):
         if self.path:
@@ -320,7 +355,7 @@ class Pane(QWidget):
             return
         self.info.setStyleSheet("")
         n = len(self.view.selectionModel().selectedRows())
-        self.info.setText(f"{len(self.model.rows)} items" + (f", {n} selected" if n else ""))
+        self.info.setText(f"{len(self.model.rows)} item{'' if len(self.model.rows) == 1 else 's'}" + (f", {n} selected" if n else ""))
 
     def entries(self):
         return [self.model.rows[i.row()] for i in self.view.selectionModel().selectedRows()]
@@ -347,39 +382,43 @@ class Pane(QWidget):
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
-    def _change(self, job, select=None):
+    def _change(self, fs, job, select=None):
+        """`fs` was taken before any question to the user: the pane may show another
+        computer by the time of the answer."""
         path = self.path
 
         def finish(err=None):
-            if self.path == path:
+            if self.path == path and self.fs() is fs:
                 self.go(path, select=None if err else select)
             if err:
                 message(self, "Trunkline", str(err))
-        work.run(self.pool(), job, lambda _: finish(), finish)
+        work.run(fs.session.pool if fs.remote else self.local_pool, job, lambda _: finish(), finish)
 
     def mkdir(self):
+        if not self.ready():
+            return
+        fs, folder = self.fs(), self.path
         name, ok = QInputDialog.getText(self, "New folder", "Folder name:")
         if ok and name:
-            fs, folder = self.fs(), self.path
-            self._change(lambda: fs.mkdir(fs.join(folder, name)), name)
+            self._change(fs, lambda: fs.mkdir(fs.join(folder, name)), name)
 
     def rename(self):
         es = self.entries()
         if len(es) != 1:
             return
-        old = es[0].name
+        old, fs, folder = es[0].name, self.fs(), self.path
         name, ok = QInputDialog.getText(self, "Rename", "New name:", text=old)
         if ok and name and name != old:
-            fs, folder = self.fs(), self.path
-            self._change(lambda: fs.rename(fs.join(folder, old), fs.join(folder, name)), name)
+            self._change(fs, lambda: fs.rename(fs.join(folder, old), fs.join(folder, name)), name)
 
     def delete(self):
         paths = self.selected()
         if not paths:
             return
-        what = self.fs().basename(paths[0]) if len(paths) == 1 else f"{len(paths)} items"
+        fs = self.fs()
+        what = fs.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} items"
         B = QMessageBox.StandardButton
-        if self.is_remote():
+        if fs.remote:
             text = (f"Permanently delete {what} from {self.session.label}?\n\n"
                     "Folders go with everything in them. The server has no trash, "
                     "so this can't be undone.")
@@ -388,9 +427,8 @@ class Pane(QWidget):
         if message(self, "Delete", text, QMessageBox.Icon.Question, B.Yes | B.Cancel,
                    B.Cancel, "\n".join(paths)) != B.Yes:
             return
-        if self.is_remote():
-            fs = self.fs()
-            self._change(lambda: [fs.remove_tree(p) for p in paths])
+        if fs.remote:
+            self._change(fs, lambda: [fs.remove_tree(p) for p in paths])
         else:
             left = [p for p in paths if not trash(p)]
             self.refresh()

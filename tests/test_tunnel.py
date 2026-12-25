@@ -52,8 +52,8 @@ def test_client_through_tunnel(login, picky, tmp_path, monkeypatch):
     from mcp.client.streamable_http import streamable_http_client
     p, sess, asked = socket_port(), login(picky), []; monkeypatch.setattr(aiconfig, "PORT", socket_port())
     (tmp_path / "f.txt").write_text("body")
-    h = aihost.Host(lambda r, s: asked.append(r) or "deny", lambda t: None, lambda: {"session": sess, "roots": [("local", str(tmp_path)), ("server", str(tmp_path))]}, lambda: None)
-    h.start("127.0.0.3"); t = aitunnel.Tunnel(sess, "127.0.0.3", p, h.tunnel_port); cfg = aiconfig.load()
+    h = aihost.Host(lambda r, s: asked.append(r) or "deny", lambda t: None, lambda: {"sessions": [sess], "roots": [(None, str(tmp_path)), (sess, str(tmp_path))]}, lambda: None)
+    h.start({sess.id: "127.0.0.3"}); t = aitunnel.Tunnel(sess, "127.0.0.3", p, h.tunnel_ports[sess.id]); cfg = aiconfig.load()
     async def drive():
         async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {cfg['token']}"}) as hc:
             async with streamable_http_client(f"http://127.0.0.3:{p}/mcp", http_client=hc) as s, ClientSession(*s[:2]) as c:
@@ -72,8 +72,8 @@ def test_client_through_tunnel(login, picky, tmp_path, monkeypatch):
         return out
     anyio.run(drive); assert not h.call("read_file", {"where": "local", "path": str(tmp_path / "f.txt")}, "desk")[1]
     assert "An app on " in asked[0].title or "mcp" in asked[0].title.lower()
-    far, near = h.call("status", {}, "An AI app", True)[0], h.call("status", {}, "local-agent-mode-x")[0]; assert "reading anything on this computer" in far and "anything" not in near
-    h.call("run_command", {"where": "local", "command": "id"}, "", True); assert asked[-1].title.startswith(f"An app on {sess.label} (through the tunnel) wants")
+    far, near = h.call("status", {}, "An AI app", sess.id)[0], h.call("status", {}, "local-agent-mode-x")[0]; assert "reading anything on this computer" in far and "anything" not in near
+    h.call("run_command", {"where": "local", "command": "id"}, "", sess.id); assert asked[-1].title.startswith(f"An app on {sess.label} (through the tunnel) wants")
     h.call("run_command", {"where": "local", "command": "id"}, "local-agent-mode-trunkline"); assert asked[-1].title.startswith("Claude desktop wants")
     h.stop(); t.close()
 

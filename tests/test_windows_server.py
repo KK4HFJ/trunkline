@@ -17,8 +17,8 @@ def test_paths():
     ("/D:", 'pushd "D:\\"\r'), ("/C:/a$(calc)", None), ("/C:/a%PATH%", None), ("/", None)])
 def test_cd(path, sent):
     out = []; stub = NS(send=out.append, focus=NS(emit=lambda: None))
-    w = NS(session=NS(windows=True), statusBar=lambda: NS(showMessage=lambda *a: None))
-    A.Window.cd_in(w, NS(bridge=stub), path); assert out == ([sent] if sent else [])
+    w = NS(statusBar=lambda: NS(showMessage=lambda *a: None))
+    A.Window.cd_in(w, NS(bridge=stub, session=NS(windows=True)), path); assert out == ([sent] if sent else [])
 
 
 def test_admin_key_needs_a_yes(tmp_path, monkeypatch):

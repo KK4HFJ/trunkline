@@ -1,4 +1,6 @@
 """Compress and extract, on this computer or on the server. No GUI code."""
+import os
+import re
 import secrets
 import shlex
 import stat
@@ -189,6 +191,32 @@ def _exec(fs, command, cancel):
         ch.close()
 
 
+def _parts(path):
+    return [p for p in re.split(r"[/\\]" if os.name == "nt" else "/", path) if p not in ("", ".")]
+
+
+def _stays_inside(out, m):
+    """Python's own filter could be fooled by chains of links (CVE-2025-4517), and many
+    installed versions still can be. So write nothing through a link, and make no link
+    that leads out. With this, the filter is the second line of defense."""
+    for name in [m.name] + ([m.linkname] if m.islnk() else []):
+        if ".." in _parts(name):
+            raise OSError("its path leads out of a folder, skipped")
+        at = out
+        for part in _parts(name):
+            at = os.path.join(at, part)
+            if os.path.islink(at):
+                raise OSError("it would be written through a link, skipped")
+    if m.issym():
+        to, up = _parts(m.linkname), 0
+        while up < len(to) and to[up] == "..":
+            up += 1
+        # Only leading ..s can be counted: a later one may follow another link.
+        if (m.linkname.startswith(("/", "\\")) or os.path.splitdrive(m.linkname)[0]
+                or up > len(_parts(m.name)) - 1 or ".." in to[up:]):
+            raise OSError("it is a link that may lead outside, skipped")
+
+
 def extract(fs, path, password="", progress=lambda *a: None, cancel=None):
     """Unpack into a new folder beside the archive. Returns (folder, problems)."""
     parent, base = fs.parent(path), stem(fs.basename(path))
@@ -220,6 +248,8 @@ def extract(fs, path, password="", progress=lambda *a: None, cancel=None):
     if fs.remote and fs.windows:
         raise ValueError("Copy this one to your computer to extract it. "
                          "Tar isn't supported on a Windows server yet.")
+    if not fs.remote and not hasattr(tarfile, "data_filter"):
+        raise OSError("This Python can't extract tar files safely. Use Python 3.10.12, 3.11.4, or newer.")
     fs.mkdir(out)
     try:
         if fs.remote:
@@ -232,6 +262,7 @@ def extract(fs, path, password="", progress=lambda *a: None, cancel=None):
                     _check(cancel)
                     progress(0, 0, m.name)
                     try:
+                        _stays_inside(out, m)
                         t.extract(m, out, filter="data")   # refuses paths that escape
                     except (tarfile.FilterError, OSError) as e:
                         problems.append(f"{m.name}: {e}")

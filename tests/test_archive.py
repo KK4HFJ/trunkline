@@ -57,6 +57,30 @@ def test_hostile_archives(fs, tmp_path):
     assert not (box / "evil").exists() and not (tmp_path / "evil").exists() and not os.path.exists("/tmp/evil-abs")
 
 
+def test_tar_links_with_a_filter_that_misses_them(tmp_path, monkeypatch):
+    monkeypatch.setitem(tarfile._NAMED_FILTERS, "data", tarfile.fully_trusted_filter); out_of = tmp_path / "outside"; out_of.mkdir(); (out_of / "keep").write_text("mine"); box = tmp_path / "box"; box.mkdir(); t = box / "e.tar"
+    S, H, F, D = tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.REGTYPE, tarfile.DIRTYPE
+    def make(*rows):
+        with tarfile.open(t, "w") as f:
+            for name, kind, link in rows: i = tarfile.TarInfo(name); i.type, i.linkname, i.mode = kind, link, 0o755; i.size = kind == F; f.addfile(i, io.BytesIO(b"x"))
+        return ar.extract(core.LocalFS(), str(t))
+    o = "../../outside"
+    for rows in ([("d", S, o), ("d/evil", F, "")], [("d", S, str(out_of)), ("d/evil", F, "")], [("k", S, o + "/keep"), ("k", F, "")], [("h", H, o + "/keep"), ("h", F, "")],
+                 [("a", D, ""), ("a/l", S, "."), ("a/x", S, "l/l/l/../../../" + o[3:]), ("a/x/evil", F, "")], [("x/../../../outside/evil", F, "")], [("d", S, "sub/../" + o), ("d/evil", F, "")]):
+        out, bad = make(*rows); assert bad and os.listdir(out_of) == ["keep"] and (out_of / "keep").read_text() == "mine", rows
+        assert all(os.path.realpath(os.path.join(r, n)).startswith(str(out) + "/") for r, ds, fs_ in os.walk(out) for n in ds + fs_), rows
+    # links that stay inside are ordinary, and still work
+    out, bad = make(("lib", D, ""), ("lib/a.so.1", F, ""), ("lib/a.so", S, "a.so.1"), ("bin", D, ""), ("bin/a", S, "../lib/a.so.1"), ("same", H, "lib/a.so.1")); assert bad == [] and open(f"{out}/bin/a").read() == open(f"{out}/lib/a.so").read() == open(f"{out}/same").read() == "x"
+
+
+def test_python_without_the_filter(tmp_path, monkeypatch):
+    t = tmp_path / "a.tar.gz"
+    with tarfile.open(t, "w:gz") as f: f.addfile(tarfile.TarInfo("x"))
+    monkeypatch.delattr(tarfile, "data_filter")
+    with pytest.raises(OSError, match="can't extract tar files safely"): ar.extract(core.LocalFS(), str(t))
+    assert os.listdir(tmp_path) == ["a.tar.gz"]
+
+
 def test_junk_and_cancel(fs, tmp_path):
     for n in ("j.zip", "j.tar.gz"):
         (tmp_path / n).write_bytes(b"not an archive")

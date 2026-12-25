@@ -144,9 +144,9 @@ class Bridge(QObject):
 
 
 class Terminal(QWebEngineView):
-    def __init__(self, title, remote, parent=None):
+    def __init__(self, title, session=None, parent=None):
         super().__init__(parent)
-        self.title, self.remote = title, remote
+        self.title, self.remote, self.session = title, session is not None, session
         self.started = time.monotonic()
         self.setPage(_Page(self))
         self.bridge = Bridge(self)

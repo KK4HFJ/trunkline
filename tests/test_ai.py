@@ -9,8 +9,8 @@ from test_core import server, sess   # noqa: F401
 def host(sess, tmp_path, monkeypatch):
     s = socket_port(); monkeypatch.setattr(aiconfig, "PORT", s)
     (tmp_path / "open").mkdir(); (tmp_path / "shut").mkdir()
-    h = aihost.Host(None, lambda t: h.said.append(t), lambda: {"session": sess, "roots": [(w, str(tmp_path / "open")) for w in ("local", "server")]}, lambda: None)
-    h.said, h.asked, h.answer = [], [], "deny"
+    h = aihost.Host(None, lambda t: h.said.append(t), lambda: {"sessions": h.there, "roots": [(w, str(tmp_path / "open")) for w in (None, sess)]}, lambda: None)
+    h.said, h.asked, h.answer, h.there = [], [], "deny", [sess]
     def ask(req, stop): h.asked.append(req); return h.answer() if callable(h.answer) else h.answer
     h.ask_user = ask; h.start(); yield h; h.stop()
 
@@ -67,6 +67,24 @@ def test_changes_are_shown(host, tmp_path, w):
     f.write_text("old"); host.answer = lambda: (f.write_text("moved on"), "once")[1]; text, bad = c("new"); assert bad and "changed while" in text and f.read_text() == "moved on"
     host.answer = "session"; assert not c("new")[1]; n = len(host.asked); assert not c("newer")[1] and len(host.asked) == n and f.read_text() == "newer"
     assert not list((tmp_path / "open").glob("*.part"))
+
+
+def test_two_servers(host, sess, server, tmp_path):
+    two = core.Session("127.0.0.1", server[0], "root", key_file=server[1], ask_host_key=lambda *a: True); two.id += "b"; two.address += "b"; two.name_it("Barn"); sess.name_it("Attic"); f = tmp_path / "open/n"; f.write_text("n"); d = tmp_path / "to"; d.mkdir()
+    c = lambda tool, **a: host.call(tool, a, "T"); host.there = [sess, two]; st = c("status")[0]; assert "server='Attic'" in st and "server='Barn'" in st and "Open folder (Attic)" in st
+    # never a guess about which one is meant
+    for a in ({}, {"server": "Shed"}, {"server": ""}): text, bad = c("run_command", where="server", command="id", **a); assert bad and "Attic, Barn" in text and not host.asked
+    # an open folder on one is not open on the other, nor is a permission
+    assert c("read_file", where="server", server="attic", path=str(f)) == ("n", False) and not host.asked
+    assert c("read_file", where="server", server="Barn", path=str(f))[1] and "Barn (root@" in host.asked[-1].title
+    host.answer = "session"; r = c("run_command", where="server", server="Attic", command="true"); assert not r[1], r; host.answer = "deny"; assert not c("run_command", where="server", server=sess.address, command="true")[1]
+    assert c("run_command", where="server", server="Barn", command="true")[1] and "on Barn (" in host.asked[-1].title and "ANY command on Barn (" in host.asked[-1].scope
+    # from one to the other; the names shown are the ones used
+    host.answer = "once"; text, bad = c("copy", **{"from": "server", "from_server": "Attic", "to": "server", "to_server": "Barn", "paths": [str(f)], "folder": str(d)}); assert not bad and (d / "n").read_text() == "n" and "From Attic (" in host.asked[-1].detail and "To Barn (" in host.asked[-1].detail
+    # what comes through one server's tunnel has no free look at another
+    host.answer = "deny"; q = lambda s: host.call("read_file", {"where": "server", "server": s, "path": str(f)}, "", sess.id)[1]; assert not q("Attic") and q("Barn") and host.asked[-1].title.startswith("An app on Attic (")
+    two.name_it("Attic"); text, bad = c("run_command", where="server", server="Attic", command="id"); assert bad and "More than one server is" in text and sess.address in text
+    host.there = []; assert "isn't connected" in c("run_command", where="server", command="id")[0]; two.close()
 
 
 @BOTH

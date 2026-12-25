@@ -207,9 +207,9 @@ def test_tunnel_from_window(qapp, picky, server, tmp_path, monkeypatch):
         d.address.setText("127.0.0.3"); d.address.editingFinished.emit(); assert "Saved" in d.said.text() and f"http://127.0.0.3:{port}/mcp" in d.where.toPlainText()
         if SHOT: QTest.qWait(300); d.grab().save(SHOT.replace(".png", "-tunnel.png"))
         d.close(); assert aipanel.SetupDialog(w, w.site).share.isChecked(); said.clear(); w.a_ai.trigger()
-        if works: until(lambda: w.tunnel); assert up("127.0.0.3", port) and "tunnel" in w.ai_light.text() and not said; w.a_ai.trigger(); until(lambda: not up("127.0.0.3", port)); w.a_ai.trigger(); until(lambda: w.tunnel)
-        else: until(lambda: said); assert said == ["n8n tunnel"] and w.tunnel is None and w.ai.on()
-        w.disconnect_(); assert w.tunnel is None and not w.ai.on(); until(lambda: not up("127.0.0.3", port))
+        if works: until(lambda: w.tunnels); assert up("127.0.0.3", port) and "tunnel" in w.ai_light.text() and not said; w.a_ai.trigger(); until(lambda: not up("127.0.0.3", port)); w.a_ai.trigger(); until(lambda: w.tunnels)
+        else: until(lambda: said); assert said == ["n8n tunnel"] and not w.tunnels and w.ai.on()
+        w.disconnect_(); assert not w.tunnels and not w.ai.on(); until(lambda: not up("127.0.0.3", port))
     w.close()
 
 
@@ -248,6 +248,54 @@ def test_edit_in_own_editor(qapp, server, tmp_path, monkeypatch):
     monkeypatch.setattr(core, "copy_file", lambda *a: (_ for _ in ()).throw(PermissionError("Permission denied"))); save("no\n"); until(lambda: said[-1][0] == "Not saved to the server"); assert e.local in said[-1][1]
     monkeypatch.undo(); monkeypatch.setattr(A, "message", fake); monkeypatch.setattr(editpanel, "message", fake); said.clear()
     answer[0] = A.B.Cancel; w.close(); assert w.isVisible() and e.local in said[-1][1]; answer[0] = A.B.Close; w.settings.remove("editor"); w.close(); assert not w.isVisible() and os.path.exists(e.local)
+
+
+def test_three_servers(qapp, server, tmp_path_factory, tmp_path, monkeypatch):
+    from test_core import run_sshd
+    monkeypatch.setattr(core, "APP_DIR", tmp_path / "app"); monkeypatch.setattr(core, "KNOWN_HOSTS", tmp_path / "app/kh"); keyring.set_keyring(Mem()); said = []; hook = [None]
+    fake = lambda par, title, text, *a, **k: (said.append((title, text)), hook[0] and hook[0](title), A.B.Yes)[2]
+    monkeypatch.setattr(A, "message", fake); monkeypatch.setattr(panes, "message", fake); more = [run_sshd(tmp_path_factory) for _ in range(2)]; srv = [server, next(more[0]), next(more[1])]
+    names = ["Attic", "Barn", "Cellar"]; dirs = [tmp_path / n for n in names]; [(d.mkdir(), (d / f"{d.name}.txt").write_text(d.name)) for d in dirs]
+    w = A.Window(); w.split_box.setChecked(True); w.show()
+    for n, s, d in zip(names, srv, dirs):
+        w.connect_to(sites.Site("127.0.0.1", s[0], "root", s[1], name=n), ""); until(lambda: len(w.sessions) == names.index(n) + 1 and w.right.session is w.sessions[-1] and w.right.ready()); assert w.a_connect.isEnabled() and w.tabs.currentWidget().title == n
+        w.right.go(str(d)); until(lambda: w.right.path == str(d))
+    A1, B1, C1 = w.sessions; ts = w.terms(True); assert [t.title for t in ts] == names and [w.right.where.itemText(i) for i in range(4)] == ["This computer", *names] == [w.left.where.itemText(i) for i in range(4)] and len({s.color for s in w.sessions}) == 3
+    # any two in the panes, each back at the folder it had there; the list never belongs to another server
+    w.right.where.setCurrentIndex(2); assert w.right.model.rows == [] and not w.right.ready() and w.right.selected() == []; until(lambda: w.right.ready()); assert w.right.path == str(dirs[1]) and w.session is B1
+    w.left.where.setCurrentIndex(1); until(lambda: w.left.ready()); w.left.go(str(dirs[0])); until(lambda: w.left.path == str(dirs[0])); assert "Attic" in w.windowTitle() and w.a_disconnect.text() == "Disconnect Attic"
+    if SHOT: w.resize(1180, 800); QTest.qWait(400); w.screen().grabWindow(0).save(SHOT.replace(".png", "-three.png"))
+    # the button names the server whose shell or pane was used last
+    w.activateWindow(); w.left.view.setFocus(); QTest.qWait(50); assert w.a_disconnect.text() == "Disconnect Attic"; ts[2].take_focus(); until(lambda: w.a_disconnect.text() == "Disconnect Cellar"); w.left.view.setFocus(); until(lambda: w.session is A1)
+    # straight from one server to another
+    pick(w.left, "Attic.txt"); w.copy_from(w.left); until(lambda: (dirs[1] / "Attic.txt").exists() and w.jobs == 0); until(lambda: "Copied 1 file" in w.right.info.text())
+    # each shell is on its own server, and only the front one moves a pane, on its own server
+    for t, s in zip(ts, srv): until(lambda: t.bridge.is_ready); t.bridge.input("echo P-$SSH_CONNECTION\r"); until(lambda: f"127.0.0.1 {s[0]}" in js(t, SCREEN))
+    osc = f"printf '\\e]7;file://x{tmp_path}\\a'; echo do''ne\r"; w.show_tab(ts[0]); ts[1].bridge.input(osc); until(lambda: "done" in js(ts[1], SCREEN)); ts[0].bridge.input(osc); until(lambda: w.left.path == str(tmp_path)); assert w.right.path == str(dirs[1])
+    # another shell on the one in front; connecting twice makes a shell, not a login
+    w.new_like_current(); until(lambda: len(w.terms(True)) == 4); assert w.tabs.currentWidget().title == "Attic (2)" and w.tabs.currentWidget().session is A1
+    w.connect_to(sites.Site("127.0.0.1", srv[1][0], "root", srv[1][1]), ""); until(lambda: len(w.terms(True)) == 5); assert len(w.sessions) == 3 and w.tabs.currentWidget().session is B1
+    m = A.QMenu(); w.fill_menu(m); assert [a.text() for a in m.actions()][:3] == [f"Terminal on {n}" for n in names]
+    # a folder that has gone since: home instead of an error
+    import shutil; w.right.where.setCurrentIndex(3); until(lambda: w.right.ready() and w.right.path == str(dirs[2])); w.right.where.setCurrentIndex(2); until(lambda: w.right.ready()); shutil.rmtree(dirs[2]); w.right.where.setCurrentIndex(3); until(lambda: w.right.ready()); assert w.right.path == A1.browse.home()
+    # the login drops while the question is on screen: nothing of the same name goes from this computer or another server
+    w.right.go(str(dirs[1])); until(lambda: w.right.path == str(dirs[1]) and w.right.ready()); pick(w.right, "Barn.txt"); assert w.right.session is C1
+    hook[0] = lambda title: title == "Delete" and w.disconnect_(C1); gone = []; monkeypatch.setattr(panes, "trash", lambda p: gone.append(p)); w.right.delete(); hook[0] = None; assert "Cellar" in [x for t, x in said if t == "Delete"][0]
+    until(lambda: any(t == "Trunkline" for t, _ in said)); assert (dirs[1] / "Barn.txt").exists() and not gone and not w.right.is_remote()
+    assert w.sessions == [A1, B1] and not ts[2].live() and ts[0].live() and ts[1].live() and w.left.session is A1 and w.left.path == str(tmp_path) and w.right.where.count() == 3
+    # a dead link ends its own shells only, and `exit` in the last shell logs out of that server only
+    A1.client.get_transport().close(); until(lambda: w.sessions == [B1]); assert ts[1].live() and not w.left.is_remote() and w.a_disconnect.text() == "Disconnect"
+    for t in [t for t in w.terms(True) if t.session is B1]: t.bridge.input("exit\r")
+    until(lambda: not w.sessions); assert w.windowTitle() == "Trunkline" and not w.a_disconnect.isEnabled(); w.close()
+    for g in more: next(g, None)
+
+
+def test_same_name_twice(qapp, server, tmp_path_factory, tmp_path, monkeypatch):
+    from test_core import run_sshd
+    monkeypatch.setattr(core, "APP_DIR", tmp_path / "app"); monkeypatch.setattr(core, "KNOWN_HOSTS", tmp_path / "app/kh"); keyring.set_keyring(Mem()); monkeypatch.setattr(A, "message", lambda *a, **k: A.B.Yes)
+    g = run_sshd(tmp_path_factory); other = next(g); w = A.Window(); w.show()
+    for i, s in enumerate((server, other)): w.connect_to(sites.Site("127.0.0.1", s[0], "root", s[1]), ""); until(lambda: len(w.sessions) == i + 1)
+    a, b = w.sessions; assert b.title == f"{a.title} at 127.0.0.1:{other[0]}"; b.name_it(a.title); w.servers_changed(); assert w.right.where.itemText(1) == a.label != w.right.where.itemText(2) == b.label; w.close(); next(g, None)
 
 
 def test_dialog(qapp, tmp_path, monkeypatch):

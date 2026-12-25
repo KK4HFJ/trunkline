@@ -146,7 +146,7 @@ def test_ai_access_through_the_helper(tmp_path):
     import anyio
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    asked = []; h = aihost.Host(lambda r, s: asked.append(r) or "once", lambda t: None, lambda: {"session": None, "roots": [("local", str(tmp_path))]}, lambda: None)
+    asked = []; h = aihost.Host(lambda r, s: asked.append(r) or "once", lambda t: None, lambda: {"sessions": [], "roots": [(None, str(tmp_path))]}, lambda: None)
     cmd = aiconfig.helper()
     async def talk():
         async with stdio_client(StdioServerParameters(command=cmd[0], args=cmd[1:], env=dict(os.environ))) as s, ClientSession(*s[:2]) as c:

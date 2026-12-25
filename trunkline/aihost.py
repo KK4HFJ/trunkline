@@ -81,8 +81,8 @@ class Host:
     def on(self):
         return not self.stop_flag.is_set()
 
-    def start(self, address="127.0.0.1"):
-        """`address` is where a tunnel will answer on the server, so that name is accepted too."""
+    def start(self, tunnels=None):
+        """`tunnels` gives each server's id the address its tunnel will answer on."""
         import uvicorn
         cfg = aiconfig.save()
         if self.thread:
@@ -96,15 +96,18 @@ class Host:
         except OSError:
             sock.close()
             raise
-        inner = socket.socket()                      # tunnel traffic gets a port of its own
-        inner.bind(("127.0.0.1", 0))
-        inner.listen(16)
-        self.tunnel_port = inner.getsockname()[1]
+        socks, self.tunnel_ports = [sock], {}        # each tunnel gets a port of its own
+        for site in tunnels or {}:
+            inner = socket.socket()
+            inner.bind(("127.0.0.1", 0))
+            inner.listen(16)
+            socks.append(inner)
+            self.tunnel_ports[site] = inner.getsockname()[1]
         self.grants.clear()
         self.stop_flag = threading.Event()
-        self.http = uvicorn.Server(uvicorn.Config(self._web(cfg["token"], address), log_config=None, access_log=False,
+        self.http = uvicorn.Server(uvicorn.Config(self._web(cfg["token"], set((tunnels or {}).values())), log_config=None, access_log=False,
                                                   timeout_graceful_shutdown=1))
-        self.thread = threading.Thread(target=self.http.run, args=([sock, inner],), daemon=True)
+        self.thread = threading.Thread(target=self.http.run, args=(socks,), daemon=True)
         self.thread.start()
         aiconfig.save(on=True)
 
@@ -117,7 +120,7 @@ class Host:
                 self.http.should_exit = True
             aiconfig.save(on=False)
 
-    def _web(self, token, address):
+    def _web(self, token, addresses):
         from anyio.to_thread import run_sync
         from mcp.server.transport_security import TransportSecuritySettings
         from starlette.responses import JSONResponse
@@ -134,16 +137,18 @@ class Host:
         inner = build_server(self.call).streamable_http_app(
             json_response=True, stateless_http=True,
             transport_security=TransportSecuritySettings(allowed_hosts=[
-                "127.0.0.1:*", "localhost:*", "host.docker.internal:*", f"{address}:*"]),
+                "127.0.0.1:*", "localhost:*", "host.docker.internal:*",
+                *(f"{a}:*" for a in addresses)]),
             custom_starlette_routes=[Route("/call", call, methods=["POST"])])
         want = f"Bearer {token}".encode()
+        origins = {port: site for site, port in self.tunnel_ports.items()}
 
         async def app(scope, receive, send):
             if scope["type"] == "http" and not hmac.compare_digest(
                     dict(scope["headers"]).get(b"authorization", b""), want):
                 return await JSONResponse({"error": "A valid token is needed"}, 401)(scope, receive, send)
             if scope["type"] == "http":
-                remote = scope["server"][1] == self.tunnel_port
+                remote = origins.get(scope["server"][1])
                 if remote and scope["path"] != "/mcp":
                     return await JSONResponse({"error": "Not found"}, 404)(scope, receive, send)
                 scope = {**scope, "trunkline.remote": remote}
@@ -151,7 +156,7 @@ class Host:
         return app
 
     # -- one request
-    def call(self, tool, args, client, remote=False):
+    def call(self, tool, args, client, remote=None):
         client = plain(client).replace("\n", " ")[:40] or "An AI app"
         if client.startswith("local-agent-mode"):    # what Claude desktop calls itself
             client = "Claude desktop"
@@ -160,7 +165,7 @@ class Host:
             return "AI access is off in Trunkline.", True
         if remote:
             if client == "An AI app":                # n8n often gives no name
-                client = f"An app on {self._name('server')}"
+                client = "An app on " + next((s.label for s in self.state()["sessions"] if s.id == remote), remote)
             client += " (through the tunnel)"
         if not self.slots.acquire(blocking=False):
             return "Trunkline is already handling four requests. Wait for one to finish.", True
@@ -212,59 +217,89 @@ class Host:
             raise Denied("The user denied this." if answer == "deny"
                          else "The user didn't answer in time, so nothing was done.")
 
-    def _fs(self, where):
+    def _place(self, where, server, note):
+        """The login meant by where and server, or None for this computer. Taken once, so that what
+        the user approves and what is done can't be about different servers."""
         if where == "local":
-            return core.LocalFS()
+            return None
         if where != "server":
             raise ValueError("where must be 'local' or 'server'")
-        session = self.state()["session"]
-        if session is None or session.browse is None:
-            raise ValueError("Trunkline isn't connected to a server with file transfer.")
-        return session.open_fs()                     # a channel of its own
+        there = self.state()["sessions"]
+        if not there:
+            raise ValueError("Trunkline isn't connected to a server.")
+        names = ", ".join(self._call_it(s, there) for s in there)
+        if server:
+            want = str(server).strip().lower()
+            hit = [s for s in there if want in (s.title.lower(), s.address.lower(), s.id.lower(), s.label.lower())]
+            if len(hit) != 1:
+                raise ValueError(f"{'More than one server is' if hit else 'No connected server is'} called "
+                                 f"{server!r}. Connected: {names}")
+        elif len(there) > 1:
+            raise ValueError(f"Several servers are connected, so say which one with the server argument: {names}")
+        else:
+            hit = there
+        note.setdefault("servers", []).append(hit[0].id)
+        return hit[0]
 
-    def _name(self, where):
-        s = self.state()["session"]
-        return "this computer" if where == "local" else s.label if s else "the server"
+    @staticmethod
+    def _call_it(s, there):
+        """The shortest name that means only this one."""
+        return s.title if sum(o.title.lower() == s.title.lower() for o in there) == 1 else s.address
 
-    def _inside(self, fs, where, real):
+    @staticmethod
+    def _fs(s):
+        if s is None:
+            return core.LocalFS()
+        if s.browse is None:
+            raise ValueError("That server has no file transfer.")
+        return s.open_fs()                           # a channel of its own
+
+    @staticmethod
+    def _name(s):
+        return s.label if s else "this computer"
+
+    def _inside(self, fs, s, real):
         """Is this under a folder that a pane shows, and not a likely secret?"""
         if secret(real):
             return False
         sep = "/" if fs.remote else os.sep
         fold = (lambda p: p.lower()) if fs.windows else (lambda p: p)
-        for w, root in self.state()["roots"]:
-            if w == where and root:
+        for owner, root in self.state()["roots"]:
+            if owner is s and root:
                 root = fold(fs.real(root)).rstrip(sep)
                 if fold(real) == (root or sep) or fold(real).startswith(root + sep):
                     return True
         return False
 
-    def _may_read(self, fs, where, path, client, stop, note):
+    def _may_read(self, fs, s, path, client, stop, note):
         real = fs.real(path)
-        # Whoever is at the far end of a tunnel gets no free look at this computer.
-        if (note["remote"] and where == "local") or not self._inside(fs, where, real):
+        # Whoever is at the far end of a tunnel gets a free look only at their own server.
+        if (note["remote"] and (s is None or s.id != note["remote"])) or not self._inside(fs, s, real):
             why = "\n\nThis looks like a key, password, or private data." if secret(real) else ""
-            self.approve(Request(client, f"{client} wants to read {'' if self._inside(fs, where, real) else
-                                 'outside your open folders '}on {self._name(where)}",
+            self.approve(Request(client, f"{client} wants to read {'' if self._inside(fs, s, real) else
+                                 'outside your open folders '}on {self._name(s)}",
                                  visible(real) + why, None), stop, note)
         return real
 
     # -- the tools
     def do_status(self, a, client, stop, note):
         st = self.state()
-        s = st["session"]
-        lines = [f"Server: {s.label + (' (Windows)' if s.windows else '') if s else 'not connected'}",
-                 f"This computer: {'Windows' if os.name == 'nt' else os.uname().sysname}"]
-        lines += [f"Open folder ({w}): {p}" for w, p in st["roots"]]
-        free = "Reading under the server's open folder" if note["remote"] else "Reading under the open folders"
-        asks = "reading anything on this computer, " if note["remote"] else ""
+        there, many = st["sessions"], len(st["sessions"]) > 1
+        lines = [f"Server: {s.label}{' (Windows)' if s.windows else ''}"
+                 + (f"  server={self._call_it(s, there)!r}" if many else "") for s in there] or ["Server: not connected"]
+        lines += [f"This computer: {'Windows' if os.name == 'nt' else os.uname().sysname}"]
+        lines += [f"Open folder ({'local' if s is None else self._call_it(s, there) if many else 'server'}): {p}"
+                  for s, p in st["roots"]]
+        free = "Reading under your own server's open folder" if note["remote"] else "Reading under the open folders"
+        asks = f"reading anything on this computer{' or another server' if many else ''}, " if note["remote"] else ""
         return "\n".join(lines + [f"{free} is allowed. Reading elsewhere, {asks}reading keys or password files, "
                                   "writing, copying, and commands need the user's approval."])
 
     def do_list_files(self, a, client, stop, note):
-        fs = self._fs(a["where"])
+        s = self._place(a["where"], a.get("server"), note)
+        fs = self._fs(s)
         try:
-            real = self._may_read(fs, a["where"], a["path"], client, stop, note)
+            real = self._may_read(fs, s, a["path"], client, stop, note)
             self.show(f"{client} listed {plain(real)}\n")
             es = sorted(fs.listdir(real), key=lambda e: (not e.is_dir, e.name.lower()))
         finally:
@@ -274,9 +309,10 @@ class Host:
         return "\n".join([f"{real}: {len(es)} items" + (", first 500 shown" if len(es) > 500 else "")] + rows)
 
     def do_read_file(self, a, client, stop, note):
-        fs, start = self._fs(a["where"]), int(a.get("offset") or 0)
+        s, start = self._place(a["where"], a.get("server"), note), int(a.get("offset") or 0)
+        fs = self._fs(s)
         try:
-            real = self._may_read(fs, a["where"], a["path"], client, stop, note)
+            real = self._may_read(fs, s, a["path"], client, stop, note)
             st = fs.stat(real)
             if not core.stat.S_ISREG(st.st_mode):
                 raise ValueError("That isn't a regular file.")
@@ -313,8 +349,8 @@ class Host:
             return None, f"The file there now can't be read ({e}), {whole}"
 
     def do_write_file(self, a, client, stop, note):
-        where, text = a["where"], a["content"]
-        fs = self._fs(where)
+        s, text = self._place(a["where"], a.get("server"), note), a["content"]
+        fs = self._fs(s)
         try:
             folder = fs.real(fs.parent(a["path"]))
             path = fs.join(folder, fs.basename(a["path"]))
@@ -333,10 +369,10 @@ class Host:
             else:
                 said, body = changes.compare(before, text, visible)
             self.approve(Request(
-                client, f"{client} wants to {'change' if old else 'create'} a file on {self._name(where)}",
+                client, f"{client} wants to {'change' if old else 'create'} a file on {self._name(s)}",
                 "\n".join(x for x in (visible(path), said, "-" * 40, body) if x),
-                None if secret(path) else ("write", where, old),
-                f"{'changing ANY file' if old else 'creating files'} on {self._name(where)}",
+                None if secret(path) else ("write", s and s.id, old),
+                f"{'changing ANY file' if old else 'creating files'} on {self._name(s)}",
                 diff=before is not None), stop, note)
             if old and self._text(fs, path)[0] != before:
                 raise ValueError(f"{path} changed while the user was deciding, so nothing was written. Read it again.")
@@ -354,9 +390,14 @@ class Host:
         return f"Wrote {path}"
 
     def do_copy(self, a, client, stop, note):
-        src_w, dst_w, over = a["from"], a["to"], bool(a.get("overwrite"))
-        src = self._fs(src_w)
-        dst = src if src_w == dst_w else self._fs(dst_w)
+        src_s, over = self._place(a["from"], a.get("from_server"), note), bool(a.get("overwrite"))
+        dst_s = self._place(a["to"], a.get("to_server"), note)
+        src = self._fs(src_s)
+        try:
+            dst = src if src_s is dst_s else self._fs(dst_s)
+        except BaseException:
+            src.close()
+            raise
         try:
             folder = dst.real(a["folder"])
             plan = core.make_plan(src, [src.real(p) for p in a["paths"]], dst, folder, stop)
@@ -365,17 +406,17 @@ class Host:
             risky = [i for i in plan.items if secret(src.real(i.src)) or secret(i.dst)]
             if not plan.items:
                 raise ValueError("Nothing to copy. " + "; ".join(plan.problems[:5]))
-            text = (f"From {self._name(src_w)}:\n" + "\n".join("  " + visible(p) for p in a["paths"])
-                    + f"\nTo {self._name(dst_w)}:\n  {visible(folder)}\n\n{len(files)} files, {plan.total:,} bytes.")
+            text = (f"From {self._name(src_s)}:\n" + "\n".join("  " + visible(p) for p in a["paths"])
+                    + f"\nTo {self._name(dst_s)}:\n  {visible(folder)}\n\n{len(files)} files, {plan.total:,} bytes.")
             if hit:
                 text += f"\n{len(hit)} already exist and will be " + ("REPLACED:" if over else "skipped:")
                 text += "".join(f"\n  {visible(i.dst)}" for i in hit[:20])
             if risky:
                 text += "\n\nThese look like keys, passwords, or private data:"
                 text += "".join(f"\n  {visible(i.src)}" for i in risky[:20])
-            self.approve(Request(client, f"{client} wants to copy files to {self._name(dst_w)}", text,
-                                 None if risky else ("copy", src_w, dst_w, over),
-                                 f"copying from {self._name(src_w)} to {self._name(dst_w)}"
+            self.approve(Request(client, f"{client} wants to copy files to {self._name(dst_s)}", text,
+                                 None if risky else ("copy", src_s and src_s.id, dst_s and dst_s.id, over),
+                                 f"copying from {self._name(src_s)} to {self._name(dst_s)}"
                                  + (", replacing files" if over else "")), stop, note)
             copied, problems = core.run_plan(plan, src, dst, over, cancel=stop)
         finally:
@@ -393,19 +434,14 @@ class Host:
         return tick
 
     def do_run_command(self, a, client, stop, note):
-        where, command, folder = a["where"], a["command"], a.get("folder") or ""
+        s, command, folder = self._place(a["where"], a.get("server"), note), a["command"], a.get("folder") or ""
         limit = min(max(int(a.get("timeout") or 60), 1), 600)
-        session = self.state()["session"]
-        if where == "server" and session is None:
-            raise ValueError("Trunkline isn't connected to a server.")
-        if where not in ("local", "server"):
-            raise ValueError("where must be 'local' or 'server'")
-        if where == "server" and session.windows and folder:
+        if s and s.windows and folder:
             raise ValueError("folder isn't supported on a Windows server. Put the full path in the command.")
-        self.approve(Request(client, f"{client} wants to run a command on {self._name(where)}",
+        self.approve(Request(client, f"{client} wants to run a command on {self._name(s)}",
                              visible(command) + (f"\n\nIn folder: {visible(folder)}" if folder else ""),
-                             ("run", where), f"running ANY command on {self._name(where)}"), stop, note)
-        self.show(f"{client} on {self._name(where)}$ {visible(command)}\n")
+                             ("run", s and s.id), f"running ANY command on {self._name(s)}"), stop, note)
+        self.show(f"{client} on {self._name(s)}$ {visible(command)}\n")
         kept, size = [], 0
 
         def got(text):
@@ -415,7 +451,7 @@ class Host:
                 self.show(text)
                 kept.append(text)
             size += len(text)
-        run = self._run_local if where == "local" else lambda *x: self._run_server(session, *x)
+        run = self._run_local if s is None else lambda *x: self._run_server(s, *x)
         code = run(command, folder, time.monotonic() + limit, stop, got)
         out = "".join(kept)
         if len(out) > 80_000 or size >= 2_000_000:

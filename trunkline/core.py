@@ -55,6 +55,7 @@ class Session:
 
     def __init__(self, host, port, user, password=None, key_file=None,
                  passphrase=None, ask_host_key=lambda *a: False):
+        self.id = f"{user}@{host}:{port}"        # the same as Site.id
         self.address = f"{user}@{host}" + (f":{port}" if port != 22 else "")
         self.name_it("")
         self.client = paramiko.SSHClient()

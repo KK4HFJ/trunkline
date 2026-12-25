@@ -4,9 +4,9 @@
 
 **SSH terminals and file transfer in one window, on one login. For Windows, Mac, and Linux.**
 
-Trunkline puts a dual-pane file manager and tabbed terminals, local and remote, on a single SSH login. Copy files both ways, zip and encrypt them, and let an AI help, with your approval.
+Trunkline puts a dual-pane file manager and tabbed terminals, local and remote, on a single SSH login per server. Stay logged in to several servers, show any two in the panes, copy files between them, zip and encrypt, and let an AI help, with your approval.
 
-![Trunkline with files on this computer on the left, files on a Raspberry Pi on the right, and the Pi's terminal below](docs/trunkline.png)
+![Trunkline logged in to three servers: files from two of them side by side, and a terminal tab for each below](docs/trunkline.png)
 
 > **Status:** tested on Windows 11, Linux, and Raspberry Pi 5. Two things should work but are untested: running it on a Mac, and connecting to a Windows server. If you try either one, please open an issue with your system version and what happened.
 
@@ -44,10 +44,13 @@ On Debian, Ubuntu, or Raspberry Pi OS, `sudo apt install python3-venv libxcb-cur
 - **Label** in the Connect box is only a label for the tabs and the site list. Trunkline never tries to connect to it; it always connects to **Host or IP address**. Left empty, the server's own name is shown.
 - Drag between panes, or drag in from Explorer, Finder, or your Linux file manager.
 - Right-click for Compress or encrypt, Extract, and Open terminal here.
-- **+** at the right of the tabs opens another terminal, local or remote. All remote ones share the login.
+- **Connect…** again adds another server. Each one keeps its color on its tabs and in the panes' lists.
+- The list at the top of each pane picks what it shows: this computer or any connected server. A pane remembers its last folder on each.
+- Copying from one server to another passes through your computer. The servers don't need to reach each other.
+- **+** at the right of the tabs opens another terminal, on this computer or on any connected server, with no new login.
 - **Split view** on: files above, terminals below. Off: Files is a tab like the others.
 - Ctrl+PgUp and Ctrl+PgDown step through the tabs. Ctrl+Shift+T opens another terminal like the current one.
-- Typing `exit` in the last remote terminal logs out. Closing its tab does not.
+- Typing `exit` in the last terminal on a server logs out of that server. Closing its tab does not.
 - In the terminal, selecting copies and right-click pastes, as in PuTTY. Ctrl+Shift+C and Ctrl+Shift+V also work.
 - Ctrl+C on a file, then paste in a terminal, types its quoted path.
 - Shift+Enter sends Esc+Enter, which programs such as Claude Code read as a new line.
@@ -99,7 +102,8 @@ The terminal opens in `cmd`. To get PowerShell instead:
 
 - When it wants to change a text file, you see the lines that change, old and new.
 - "For this session" on a command covers **any** command on that computer. Use it only while you are watching.
-- Anything that comes through the n8n tunnel asks before it reads files on this computer, even in open folders.
+- With several servers connected, a permission covers only the server it names. The AI has to say which one it means, and Trunkline never guesses.
+- Anything that comes through the n8n tunnel asks before it reads files on this computer or on another server, even in open folders.
 - The AI's own tab shows what it did. `~/.trunkline/ai-log.jsonl` keeps a record.
 - **Stop AI access** ends its running commands and copies, and refuses what is waiting.
 - The name shown in a request is what the AI app calls itself. Trunkline can't check it.
@@ -137,7 +141,7 @@ To take a key off a server, delete the line ending in `trunkline@<this computer>
 
 ## Not there yet
 
-Two servers at once, one-time codes at login, and tar.gz on a Windows server.
+One-time codes at login, and tar.gz on a Windows server.
 
 ## Tests
 
