@@ -239,6 +239,9 @@ class LocalFS:
     def remove(self, path):
         os.remove(path)
 
+    def rmdir(self, path):
+        os.rmdir(path)
+
     def remove_tree(self, path):
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path)
@@ -340,6 +343,9 @@ class RemoteFS:
 
     def remove(self, path):
         self.sftp.remove(path)
+
+    def rmdir(self, path):
+        self.sftp.rmdir(path)
 
     def remove_tree(self, path):
         if not stat.S_ISDIR(self.sftp.lstat(path).st_mode):
@@ -500,7 +506,52 @@ def copy_file(src_fs, src, dst_fs, dst, tick):
         raise
 
 
-def run_plan(plan, src_fs, dst_fs, overwrite, progress=lambda *a: None, cancel=None):
+def _under(fs, path, folder):
+    sep = "/" if fs.remote else os.sep
+    return path == folder or path.startswith(folder.rstrip(sep) + sep)
+
+
+def rename_plan(plan, paths, fs, cancel=None):
+    """The quick part of a move within one computer: rename what has nothing in its way.
+    Takes that out of the plan, and returns how many files it was."""
+    moved = 0
+    for it in [i for i in plan.items if i.src in paths and not i.exists]:
+        if cancel and cancel.is_set():
+            raise Cancelled()
+        try:
+            fs.rename(it.src, it.dst)
+        except OSError:                          # another disk, usually, so copy it instead
+            continue
+        moved += sum(not i.is_dir for i in plan.items if _under(fs, i.src, it.src))
+        plan.items = [i for i in plan.items if not _under(fs, i.src, it.src)]
+        plan.problems = [p for p in plan.problems if not _under(fs, p.split(": ")[0], it.src)]
+    return moved
+
+
+def _remove_moved(src_fs, it, dst_fs, before):
+    """Remove the original, once the copy is known to be there and to be another file."""
+    path = it.src
+    if it.exists:
+        # Two logins can lead to one folder. Then the "original" is the copy, and must
+        # stay. So set it aside first, and see whether the copy went with it.
+        path = src_fs.join(src_fs.parent(it.src), f".{secrets.token_hex(6)}.part")
+        src_fs.rename(it.src, path)
+    try:
+        try:
+            there = dst_fs.stat(it.dst)
+        except FileNotFoundError:
+            raise OSError("both panes show the same file" if it.exists else "the copy is gone") from None
+        now = src_fs.stat(path)
+        if (now.st_size, now.st_mtime) != (before.st_size, before.st_mtime) or there.st_size != now.st_size:
+            raise OSError("it changed while it was being copied")
+        src_fs.remove(path)
+    except BaseException:
+        if path != it.src:
+            src_fs.rename(path, it.src)
+        raise
+
+
+def run_plan(plan, src_fs, dst_fs, overwrite, progress=lambda *a: None, cancel=None, move=False):
     """progress(done_bytes, total_bytes, current_name). Returns (copied, problems)."""
     items = [i for i in plan.items if i.is_dir or overwrite or not i.exists]
     total = sum(i.size for i in items)
@@ -528,12 +579,26 @@ def run_plan(plan, src_fs, dst_fs, overwrite, progress=lambda *a: None, cancel=N
                 def tick(done, _size, base=base, name=name):
                     check()
                     progress(base + done, total, name)
+                before = src_fs.stat(it.src) if move else None
                 copy_file(src_fs, it.src, dst_fs, it.dst, tick)
                 copied += 1
+                if move:
+                    try:
+                        _remove_moved(src_fs, it, dst_fs, before)
+                    except OSError as e:
+                        copied -= 1
+                        problems.append(f"{it.src}: copied, but the original is still there: {e}")
         except OSError as e:
             problems.append(f"{it.src}: {e}")
             if it.is_dir:
                 failed_dirs.add(it.dst)
         base += it.size
+    if move:
+        for it in reversed([i for i in items if i.is_dir]):
+            try:
+                if not src_fs.listdir(it.src):   # what was skipped keeps its folder
+                    src_fs.rmdir(it.src)
+            except OSError as e:
+                problems.append(f"{it.src}: the empty folder is still there: {e}")
     progress(total, total, "")
     return copied, problems

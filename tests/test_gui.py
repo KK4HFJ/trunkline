@@ -136,6 +136,14 @@ def test_tabs(qapp, server, tmp_path, monkeypatch):
     until(lambda: w.right.info.text() == "\u2713 Copied 1 file here"); assert [e.name for e in w.right.entries()] == ["two.txt"] and not w.a_key.isEnabled()
     if SHOT: QTest.qWait(200); w.screen().grabWindow(0).save(SHOT.replace(".png", "-copied.png"))
     (a / "three.txt").write_text("3"); w.left.refresh(); pick(w.left, "three.txt"); w.left.view.setFocus(); QTest.keyClick(w.left.view, Qt.Key.Key_Return, C); until(lambda: (b / "three.txt").exists() and w.jobs == 0); assert w.left.path == str(a)
+    # moving, by key and by menu; the pane it left is brought up to date
+    (a / "go.txt").write_text("go"); w.left.refresh(); pick(w.left, "go.txt"); w.left.view.setFocus(); QTest.keyClick(w.left.view, Qt.Key.Key_Return, C | S); until(lambda: w.jobs == 0 and (b / "go.txt").exists() and not (a / "go.txt").exists())
+    until(lambda: "Moved 1 file" in w.right.info.text() and "go.txt" not in [e.name for e in w.left.model.rows]); assert w.active is w.left
+    pick(w.right, "go.txt"); shown = []
+    class Menu(A.QMenu):
+        def exec(self, *z): shown.extend(x.text() for x in self.actions()); [x for x in self.actions() if x.text().startswith("Move to")][0].trigger()
+    monkeypatch.setattr(panes, "QMenu", Menu); w.right.menu(w.right.view.rect().center()); assert [x.split("\t")[0] for x in shown[:2]] == ["Copy to other pane", "Move to other pane"]; until(lambda: w.jobs == 0 and (a / "go.txt").exists() and not (b / "go.txt").exists())
+    (a / "hollow").mkdir(); w.left.go(str(a), select="go.txt"); until(lambda: "hollow" in [e.name for e in w.left.model.rows]); pick(w.left, "hollow"); w.copy_from(w.left, move=True); until(lambda: w.jobs == 0 and (b / "hollow").is_dir() and not (a / "hollow").exists()); until(lambda: w.right.info.text() == "\u2713 Moved here")
     monkeypatch.setattr(core.LocalFS, "has_modes", False); w.left.refresh(); until(lambda: w.left.view.isColumnHidden(3)); assert not w.right.view.isColumnHidden(3); monkeypatch.undo()
     monkeypatch.setattr(core, "APP_DIR", tmp_path / "app"); monkeypatch.setattr(core, "KNOWN_HOSTS", tmp_path / "app/kh"); monkeypatch.setattr(A, "message", fake); monkeypatch.setattr(panes, "message", fake); monkeypatch.setenv("SHELL", "/bin/bash")
     w.left.view.selectionModel().clear(); w.left.edit.setFocus(); QTest.keyClick(w.left.edit, Qt.Key.Key_Return, C); until(lambda: "Nothing is selected" in w.left.info.text())
@@ -231,6 +239,12 @@ def test_edit_in_own_editor(qapp, server, tmp_path, monkeypatch):
     # by way of a link it is the same file; a program is refused
     w.edits.open(w.right, str(rem / "link.conf")); until(lambda: log.read_text().count("\n") == 2); assert len(w.edits.items) == 1 and len(names) == 1
     w.edits.open(w.right, str(rem / "tool")); until(lambda: "isn't a text file" in w.right.info.text()); assert len(w.edits.items) == 1 and log.read_text().count("\n") == 2
+    # on this computer, a double click means that editor only for what Notepad would have opened
+    here = tmp_path / "here"; here.mkdir(); (here / "a.txt").write_text("a"); (here / "b.ino").write_text("b"); w.left.go(str(here)); until(lambda: w.left.path == str(here) and w.left.model.rows); monkeypatch.setattr(editing, "notepad_opens", lambda p: p.endswith(".txt")); usual = []
+    class Usual:
+        @staticmethod
+        def openUrl(u): usual.append(u.toLocalFile())
+    monkeypatch.setattr(panes, "QDesktopServices", Usual); [w.left.open(r) for r in w.left.model.rows]; until(lambda: log.read_text().count("\n") == 3); assert log.read_text().split()[-1] == str(here / "a.txt") and usual == [str(here / "b.ino")] and len(w.edits.items) == 1
     # changed on the server meanwhile: leave it, then replace it
     clicks = []
     def press(n):

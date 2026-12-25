@@ -72,6 +72,12 @@ def test_what_is_refused(tmp_path, monkeypatch):
     for a, b in (("nul", "_nul"), ("COM1.txt", "_COM1.txt"), ("a:b?.txt", "a_b_.txt"), ("x.exe. ", "x.exe"), ("...", "file"), ("a&b%c.txt", "a_b_c.txt")): assert editing.local_name(a) == b
 
 
+def test_only_what_notepad_would_open(tmp_path):
+    f = lambda n, b=b"x": ((tmp_path / n).write_bytes(b), str(tmp_path / n))[1]
+    got = {n: editing.notepad_opens(f(n)) for n in ("a.txt", "a.html", "a.no-such-kind", "a.bat")}; got["binary"] = editing.notepad_opens(f("b.no-such-kind", b"\0")); print("to the editor:", got)
+    assert got == {"a.txt": os.name == "nt", "a.html": False, "a.no-such-kind": os.name == "nt", "a.bat": False, "binary": False}
+
+
 def test_an_editor_is_found():
     found = editing.editors(); print("editors here:", found)
     if os.name == "nt": assert found[0][0] == "Notepad" and os.path.exists(found[0][1][0])

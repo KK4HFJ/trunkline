@@ -56,6 +56,8 @@ an AI work through it with the user's approval. Use the part that fits what you 
 - **Decide which computer before you ask the user.** Take the file system and the paths first, then show the
   question. A pane can switch, or a login can drop, while a dialog is open.
 - **Never replace a file in place.** `core.copy_file` writes a temporary file and swaps it in.
+- **A move removes the original last**, and only after `core._remove_moved` has checked the copy. Two panes can show
+  the same folder by different logins, so "it was copied" doesn't prove there are two files.
 - **Names from a server are untrusted.** Join paths with `fs.join`, show names as plain text, and never open a
   server's file with a program that would run it.
 - **PySide ignores `context=` in `QShortcut(...)` when a callback is given.** Call `setContext`.

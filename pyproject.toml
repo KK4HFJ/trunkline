@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trunkline"
-version = "0.8.2"
+version = "0.9.0"
 description = "SSH terminals and file transfer in one window, on one login. For Windows, Mac, and Linux."
 keywords = ["ssh", "ssh-client", "sftp", "terminal", "file-manager", "mcp"]
 readme = "README.md"

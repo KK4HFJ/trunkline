@@ -48,6 +48,33 @@ def editors():
     return found
 
 
+def notepad_opens(path):
+    """Would Windows open this in Notepad, or not know what to use? Then the chosen
+    editor is better. A file with a program of its own, such as .ino or .html, is not ours."""
+    ext = os.path.splitext(path)[1]
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    ask = ctypes.WinDLL("shlwapi").AssocQueryStringW
+    ask.argtypes = [ctypes.c_int, ctypes.c_int, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPWSTR,
+                    ctypes.POINTER(wintypes.DWORD)]
+    said = []
+    for what in (2, 4):                          # its program, and that program's name
+        text, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        if ext and ask(0, what, ext, None, text, ctypes.byref(size)) == 0:
+            said.append(text.value.replace("/", "\\").rsplit("\\", 1)[-1].lower())
+    if any(s in ("notepad.exe", "notepad") for s in said):
+        return True
+    if said and "openwith.exe" not in said:
+        return False
+    try:                                         # no program: text goes to the editor
+        with open(path, "rb") as f:
+            return b"\0" not in f.read(100_000)
+    except OSError:
+        return False
+
+
 def command_for(program):
     """The command for a program the user picked."""
     return ["open", "-a", program] if program.endswith(".app") else [program]

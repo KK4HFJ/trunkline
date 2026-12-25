@@ -37,6 +37,7 @@ On Debian, Ubuntu, or Raspberry Pi OS, `sudo apt install python3-venv libxcb-cur
 | Key (in a file pane) | Does |
 |---|---|
 | Ctrl+Enter or F5 | Copy the selection to the other pane |
+| Ctrl+Shift+Enter or F6 | Move the selection to the other pane |
 | Ctrl+C / Ctrl+V | Copy and paste files, also with Explorer or Finder for local files |
 | F2 / F7 / Del | Rename / new folder / delete |
 | Backspace / Ctrl+R | Up one folder / refresh |
@@ -54,6 +55,7 @@ On Debian, Ubuntu, or Raspberry Pi OS, `sudo apt install python3-venv libxcb-cur
 - In the terminal, selecting copies and right-click pastes, as in PuTTY. Ctrl+Shift+C and Ctrl+Shift+V also work.
 - Ctrl+C on a file, then paste in a terminal, types its quoted path.
 - Shift+Enter sends Esc+Enter, which programs such as Claude Code read as a new line.
+- A move removes each original only after its copy is in place. Files you choose to skip stay where they were.
 - Double-click a file on the server, or right-click and choose **Edit**, to open it in your own editor. See below.
 - Local deletes go to the trash. Deletes on the server are permanent, and you are asked first.
 
@@ -63,6 +65,7 @@ Double-click it. Trunkline fetches a copy, opens it in your editor, and sends it
 
 - With more than one editor installed, Trunkline asks once which to use. Right-click and **Choose editor…** changes it.
 - **Editing 1 file** at the bottom of the window lists what is open. Choose **Done editing** there to remove the copy.
+- On Windows, a file on your own computer that would have opened in Notepad opens in your chosen editor too.
 - If the server's file changed after you opened it, Trunkline asks before replacing it.
 - If the connection is down, your save waits on this computer and goes up when you connect to that server again.
 - A server file never runs as a program. Text opens in the editor, and pictures and PDFs open in your usual viewer. Copy anything else to your computer first.

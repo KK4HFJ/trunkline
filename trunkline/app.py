@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from . import TAGLINE, __version__, aiconfig, aihost, aitunnel, archive, core, shortcut, sites, work
+from . import TAGLINE, __version__, aiconfig, aihost, aitunnel, archive, core, editing, shortcut, sites, work
 from .aipanel import ApprovalBar, SetupDialog
 from .editpanel import Edits
 from .localshell import LocalShell, shells
@@ -250,6 +250,7 @@ class Window(QMainWindow):
             p.focused.connect(self.set_active)
             p.moved.connect(self.set_active)
             p.copyWanted.connect(self.copy_from)
+            p.moveWanted.connect(lambda p: self.copy_from(p, move=True))
             p.cdHere.connect(self.cd)
             p.archiveWanted.connect(self.archive)
             p.status.connect(lambda t: self.statusBar().showMessage(t, 8000))
@@ -258,6 +259,7 @@ class Window(QMainWindow):
             p.clipPaste.connect(self.clip_paste)
             p.editWanted.connect(lambda p, path: self.edits.open(p, path))
             p.editorWanted.connect(lambda: self.edits.choose())
+            p.use_editor = lambda path: self.edits.chosen() and editing.notepad_opens(path)
         self.clip = None                         # (mark, fs, paths) from Copy in a pane
 
         self.files = QSplitter(Qt.Orientation.Horizontal, childrenCollapsible=False)
@@ -887,15 +889,17 @@ class Window(QMainWindow):
         elif paths:
             self.copy(core.LocalFS(), paths, target)
 
-    def copy_from(self, source):
+    def copy_from(self, source, move=False):
         target = self.right if source is self.left else self.left
         if not source.selected():
-            return source.announce("Nothing is selected here. Click a file, then copy.", good=False)
-        self.copy(source.transfer_fs(), source.selected(), target)
+            return source.announce(f"Nothing is selected here. Click a file, then {'move' if move else 'copy'}.", good=False)
+        self.copy(source.transfer_fs(), source.selected(), target, source if move else None)
 
-    def copy(self, src_fs, paths, target):
+    def copy(self, src_fs, paths, target, moved_from=None):
+        """With `moved_from`, the pane the files leave, this is a move."""
+        verb, done = ("move", "Moved") if moved_from else ("copy", "Copied")
         if not paths:
-            return self.statusBar().showMessage("No files to copy", 5000)
+            return self.statusBar().showMessage(f"No files to {verb}", 5000)
         if not target.ready():
             return target.announce("This folder is still loading. Try again in a moment.", good=False)
         dst_fs, folder = target.transfer_fs(), target.path
@@ -903,6 +907,8 @@ class Window(QMainWindow):
 
         def failed(e):
             self.end(cancel, target)
+            if moved_from:
+                moved_from.refresh()
             if isinstance(e, core.Cancelled):
                 self.statusBar().showMessage("Transfer cancelled", 5000)
             else:
@@ -927,19 +933,29 @@ class Window(QMainWindow):
             def finished(r):
                 copied, problems = r
                 self.end(cancel)
+                if moved_from:
+                    moved_from.refresh()
                 if target.path == folder and target.transfer_fs() is dst_fs:
-                    names = {dst_fs.basename(i.dst) for i in plan.items if dst_fs.parent(i.dst) == folder}
+                    names = arriving
                     target.go(folder, select=names if copied else None, said=(
-                        f"\u2713 Copied {copied} file{'' if copied == 1 else 's'} here" if copied else
-                        "Nothing was copied"))
-                self.statusBar().showMessage(f"Copied {copied} file{'' if copied == 1 else 's'}", 8000)
+                        f"\u2713 {done} {copied} file{'' if copied == 1 else 's'} here" if copied else
+                        f"\u2713 {done} here" if folders and not problems else f"Nothing was {done.lower()}"))
+                self.statusBar().showMessage(f"{done} {copied} file{'' if copied == 1 else 's'}", 8000)
                 if problems:
                     n = len(problems)
-                    message(self, "Some items weren't copied", f"{copied} copied, {n} not copied.\n\n"
+                    message(self, f"Some items weren't {done.lower()}", f"{copied} {done.lower()}, {n} not {done.lower()}.\n\n"
                             + "\n".join(problems[:5]) + ("\n…" if n > 5 else ""),
                             details="\n".join(problems))
-            work.run(self.xfer, lambda: core.run_plan(plan, src_fs, dst_fs, overwrite, self.progress(), cancel),
-                     finished, failed)
+            folders = any(i.is_dir and not i.exists for i in plan.items)
+            arriving = {dst_fs.basename(i.dst) for i in plan.items if dst_fs.parent(i.dst) == folder}
+
+            def job():
+                quick = core.rename_plan(plan, paths, src_fs, cancel) if (
+                    moved_from and src_fs.key() == dst_fs.key()) else 0
+                n, problems = core.run_plan(plan, src_fs, dst_fs, overwrite, self.progress(), cancel,
+                                            move=bool(moved_from))
+                return quick + n, problems
+            work.run(self.xfer, job, finished, failed)
         work.run(self.xfer, lambda: core.make_plan(src_fs, paths, dst_fs, folder, cancel), planned, failed)
 
     def begin(self, text, *file_systems):

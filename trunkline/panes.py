@@ -131,6 +131,7 @@ class Pane(QWidget):
     focused = Signal(object)
     cdHere = Signal(object)
     copyWanted = Signal(object)
+    moveWanted = Signal(object)
     status = Signal(str)
     editWanted = Signal(object, str)             # this pane, a file in it
     editorWanted = Signal()
@@ -213,7 +214,10 @@ class Pane(QWidget):
         # Laptops often keep the F keys for themselves, hence Ctrl+Enter.
         for key, fn in (("F5", lambda: self.copyWanted.emit(self)),
                         ("Ctrl+Return", lambda: self.copyWanted.emit(self)),
-                        ("Ctrl+Enter", lambda: self.copyWanted.emit(self)), ("F2", self.rename),
+                        ("Ctrl+Enter", lambda: self.copyWanted.emit(self)),
+                        ("F6", lambda: self.moveWanted.emit(self)),
+                        ("Ctrl+Shift+Return", lambda: self.moveWanted.emit(self)),
+                        ("Ctrl+Shift+Enter", lambda: self.moveWanted.emit(self)), ("F2", self.rename),
                         ("F7", self.mkdir), ("Del", self.delete), ("Backspace", self.up),
                         ("Ctrl+R", self.refresh), ("Ctrl+C", lambda: self.clipCopy.emit(self)),
                         ("Ctrl+V", lambda: self.clipPaste.emit(self))):
@@ -377,10 +381,14 @@ class Pane(QWidget):
             return self.status.emit(str(x))
         if e.is_dir:
             self.go(path)
-        elif self.is_remote():
+        elif self.is_remote() or self.use_editor(path):
             self.editWanted.emit(self, path)
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def use_editor(self, path):
+        """Whether double-clicking this file on this computer means the chosen editor. The window decides."""
+        return False
 
     def _change(self, fs, job, select=None):
         """`fs` was taken before any question to the user: the pane may show another
@@ -441,6 +449,7 @@ class Pane(QWidget):
         n = len(self.entries())
         for text, fn, on in (
                 ("Copy to other pane\tCtrl+Enter", lambda: self.copyWanted.emit(self), n),
+                ("Move to other pane\tCtrl+Shift+Enter", lambda: self.moveWanted.emit(self), n),
                 ("Copy\tCtrl+C", lambda: self.clipCopy.emit(self), n),
                 ("Paste\tCtrl+V", lambda: self.clipPaste.emit(self), True),
                 ("Edit", lambda: self.editWanted.emit(self, self.selected()[0]),

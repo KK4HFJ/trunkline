@@ -2,6 +2,14 @@
 
 All notable changes to Trunkline, newest first.
 
+## 0.9.0 (2026-12-25)
+
+- **Move to other pane**, on the right-click menu under Copy, and on Ctrl+Shift+Enter or F6. It works between
+  this computer and a server, and from one server to another. Each original is removed only after its copy is
+  confirmed. If a copy fails, or the file changes meanwhile, the original stays and you are told.
+- Fixed: on Windows, double-clicking a text file on your own computer opened Notepad even after you chose another
+  editor. Files that belong to another program still open in that program.
+
 ## 0.8.2 (2026-12-25)
 
 - On Windows, Trunkline opens in front of your other windows instead of behind them.

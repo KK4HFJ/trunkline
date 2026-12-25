@@ -165,3 +165,35 @@ def test_names_are_only_for_show(sess, monkeypatch):
     said = lambda b: monkeypatch.setattr(sess.client, "exec_command", lambda *a, **k: (None, io.BytesIO(b), None))
     for raw, want in ((b"myserver\n", "myserver"), (b"a b", ""), (b"\x1b[2Jx", ""), (b"x (root@bank)", ""), (b"n" * 99, ""), (b"", "")): said(raw); assert sess.host_name() == want
     a = sess.address; sess.name_it("n8n Pi"); assert (sess.title, sess.label) == ("n8n Pi", f"n8n Pi ({a})"); sess.name_it(""); assert sess.title == sess.label == a
+
+
+@pytest.mark.parametrize("a,b", [("L", "L"), ("L", "R"), ("R", "L"), ("R", "R")])
+def test_move(sess, tmp_path, a, b, monkeypatch):
+    A, B = ({"L": L, "R": sess.transfer}[x] for x in (a, b)); src, dst = tmp_path / "s", tmp_path / "d"; src.mkdir(); dst.mkdir()
+    def move(*names, overwrite=False, quick=True, to=dst, **k):
+        paths = [str(src / n) for n in names]; plan = core.make_plan(A, paths, B, str(to)); n = core.rename_plan(plan, paths, A) if quick and A.key() == B.key() else 0
+        m, bad = core.run_plan(plan, A, B, overwrite, move=True, **k); return n + m, bad
+    here = lambda d: sorted(str(p.relative_to(d)) for p in d.rglob("*"))
+    for quick in (True, False):
+        tree(src / "t"); old = {p: (src / p).read_bytes() for p in here(src) if (src / p).is_file()}; assert move("t", quick=quick) == (3, []) and here(src) == []; assert {p: (dst / p).read_bytes() for p in old} == old and (dst / "t/sub/run me's.sh").stat().st_mode & 0o777 == 0o750 and (dst / "t/empty").is_dir()
+        core.LocalFS().remove_tree(str(dst / "t"))
+    # what is skipped stays, in its folder; the rest goes
+    (src / "k").mkdir(); (src / "k/a").write_text("new"); (src / "k/b").write_text("b"); (dst / "k").mkdir(); (dst / "k/a").write_text("old"); assert move("k") == (1, []); assert here(src) == ["k", "k/a"] and (dst / "k/a").read_text() == "old" and (dst / "k/b").read_text() == "b"
+    assert move("k", overwrite=True) == (1, []) and here(src) == [] and (dst / "k/a").read_text() == "new"
+    # a copy that fails, falls short, or was overtaken by a save keeps the original
+    (src / "x").write_text("precious"); real = core.copy_file
+    for bad in (lambda *z: (_ for _ in ()).throw(OSError("no room")), lambda s, p, d, q, t: (real(s, p, d, q, t), open(q, "w").close()), lambda s, p, d, q, t: (real(s, p, d, q, t), (src / "x").write_text("saved again"))):
+        monkeypatch.setattr(core, "copy_file", bad); n, said = move("x", overwrite=True, quick=False); assert n == 0 and len(said) == 1 and (src / "x").read_text() in ("precious", "saved again")
+    monkeypatch.setattr(core, "copy_file", real); ev = __import__("threading").Event(); ev.set()
+    with pytest.raises(core.Cancelled): move("x", overwrite=True, cancel=ev)
+    assert (src / "x").exists() and not list(tmp_path.rglob("*.part"))
+    # a link goes, what it points to stays
+    (tmp_path / "real").write_text("target"); (src / "ln").symlink_to(tmp_path / "real"); assert move("ln")[0] == 1 and not (src / "ln").is_symlink() and (tmp_path / "real").read_text() == (dst / "ln").read_text() == "target"
+
+
+def test_move_onto_itself_by_another_road(sess, tmp_path):
+    f = tmp_path / "same/only.txt"; f.parent.mkdir(); f.write_text("the only copy"); (f.parent / "deep").mkdir(); (f.parent / "deep/two").write_text("2"); R = sess.transfer
+    for a, b in ((L, R), (R, L)):                # this computer is also the server
+        plan = core.make_plan(a, [str(f), str(f.parent / "deep")], b, str(f.parent)); n, bad = core.run_plan(plan, a, b, True, move=True)
+        assert n == 0 and sum("both panes show the same file" in x for x in bad) == 2 and f.read_text() == "the only copy" and (f.parent / "deep/two").read_text() == "2" and len(list(f.parent.iterdir())) == 2
+    plan = core.make_plan(L, [str(f)], L, str(f.parent)); assert not plan.items and "same" in plan.problems[0]

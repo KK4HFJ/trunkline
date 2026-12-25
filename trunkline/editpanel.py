@@ -39,6 +39,10 @@ class Edits(QObject):
             return found[0][1]
         return self.choose()
 
+    def chosen(self):
+        """True once the user has picked an editor."""
+        return os.path.exists(self.w.settings.value("editor", "") or "")
+
     def choose(self):
         found = editing.editors()
         names = [n for n, _ in found] + [OTHER]
