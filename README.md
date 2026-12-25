@@ -152,6 +152,10 @@ A quick check of your own computer. It needs no SSH server or admin rights, and 
 
 As root on Linux, with `openssh-server`, `7zip`, and `xvfb` installed, the same command runs the full set against a real SSH server.
 
+## More
+
+`CHANGELOG.md` lists what changed in each version. `AGENTS.md` is for an AI assistant that installs Trunkline, works through it, or changes its code.
+
 ## License
 
 MIT. See `LICENSE`. xterm.js is bundled, also under MIT. See `trunkline/assets/XTERM-LICENSE`.

@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to Trunkline, newest first.
+
+## 0.8.2 (2026-12-25)
+
+- On Windows, Trunkline opens in front of your other windows instead of behind them.
+- New `CHANGELOG.md` and `AGENTS.md`.
+
+## 0.8.1 (2026-12-25)
+
+- An AI must always ask before it reads files that look like recovery codes, backup codes, or seed
+  phrases, such as `github-recovery-codes.txt`. Before, it could read them freely under an open folder.
+
+## 0.8.0 (2026-12-25)
+
+- **Several servers at once.** Each has its own login and its own terminals, with a color and a name on every tab.
+- **Either file pane can show this computer or any connected server**, and remembers its last folder on each.
+- **Copy straight from one server to another.** The files pass through your computer.
+- **AI permissions cover one server.** With several connected, the AI has to say which one it means. A request
+  that comes through one server's n8n tunnel asks before it reads anything on another server.
+- Fixed: if a login dropped while the Delete question was open, the delete could be applied to a file with the
+  same path on your own computer. Delete, rename, and new folder now stay with the computer you were asked about.
+- Fixed: extracting a `.tar.gz` on a Python without the tar safety filter (before 3.10.12 and 3.11.4) stopped with
+  a confusing error. It now says what is wrong.
+- Extracting a tar never writes through a link or makes a link that leads outside, so an older Python with the
+  CVE-2025-4517 hole in its own filter is covered too.
+
+## 0.7.0 (2026-12-25)
+
+- **When an AI wants to change a text file, you see the lines that change**, old and new. If the file changes while
+  you decide, nothing is written.
+- **Double-click a file on the server to open it in your own editor.** Each save goes back to the server. Trunkline
+  asks before it replaces a version that someone else changed, and keeps saves made while the connection is down.
+
+## 0.6.1 (2026-12-25)
+
+- **Label** in the Connect box: a name for each server, shown on the tabs and in the site list. Left empty, it
+  becomes the server's own name.
+
+## 0.6.0 and earlier
+
+Not published. SSH terminals and a dual-pane file manager on one login, saved sites and key setup, ZIP with
+encryption, and AI access with approvals for Claude desktop, Claude Code, and n8n.
