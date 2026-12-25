@@ -40,5 +40,5 @@ both = COLLECT(app_exe, app.binaries, app.datas, mcp_exe, mcp.binaries, mcp.data
 if sys.platform == "darwin":
     BUNDLE(both, name="Trunkline.app", icon=str(ROOT / "trunkline/assets/icon.png"),
            bundle_identifier="com.kk4hfj.trunkline", version=__version__,
-           info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "13.0",
+           info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "14.0",
                        "NSHumanReadableCopyright": "Copyright 2026 Steve Spence (KK4HFJ). MIT license."})

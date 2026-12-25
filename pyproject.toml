@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trunkline"
-version = "0.10.0"
+version = "1.0.0"
 description = "SSH terminals and file transfer in one window, on one login. For Windows, Mac, and Linux."
 keywords = ["ssh", "ssh-client", "sftp", "terminal", "file-manager", "mcp"]
 readme = "README.md"
@@ -15,6 +15,11 @@ requires-python = ">=3.10"
 dependencies = ["PySide6>=6.6", "paramiko>=3.4", "keyring>=24", "pyzipper>=0.3.6", "cryptography>=42",
     "mcp>=2.3,<3", "uvicorn>=0.30", "starlette>=0.40", "anyio>=4.4",
     "ptyprocess>=0.7; os_name == 'posix'", "pywinpty>=2.0; os_name == 'nt'"]
+
+[project.urls]
+Homepage = "https://github.com/KK4HFJ/trunkline"
+Issues = "https://github.com/KK4HFJ/trunkline/issues"
+Changelog = "https://github.com/KK4HFJ/trunkline/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest"]

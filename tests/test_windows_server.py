@@ -13,7 +13,7 @@ def test_paths():
     fs.chmod("/C:/x", 0o600); fs.chown("/C:/x", 0, 0)      # no-ops, sftp is None
 
 
-@pytest.mark.parametrize("path,sent", [("/C:/Users/Steve Spence", 'pushd "C:\\Users\\Steve Spence"\r'),
+@pytest.mark.parametrize("path,sent", [("/C:/Users/Pat Reed", 'pushd "C:\\Users\\Pat Reed"\r'),
     ("/D:", 'pushd "D:\\"\r'), ("/C:/a$(calc)", None), ("/C:/a%PATH%", None), ("/", None)])
 def test_cd(path, sent):
     out = []; stub = NS(send=out.append, focus=NS(emit=lambda: None))

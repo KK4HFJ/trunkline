@@ -15,6 +15,8 @@ an AI work through it with the user's approval. Use the part that fits what you 
   keep what is there.
 - Never ask for a password, a private key, or the AI access token, and never print one. The user types those.
 - Don't say a step worked until you have seen output that shows it.
+- On Windows and Mac, use the installer from the Releases page. It needs no Python. The rest of this list is for the
+  source.
 - Python 3.10 or newer. On Debian, Ubuntu, or Raspberry Pi OS, `python3-venv` and `libxcb-cursor0` too.
 - Quick check of their computer: `pip install ".[test]"`, then `python -m pytest tests -v`, both with the `.venv`'s
   own programs.
@@ -47,6 +49,8 @@ an AI work through it with the user's approval. Use the part that fits what you 
 | `aitools.py`, `aihost.py` | What an AI can ask for, and the approval rules |
 | `aibridge.py`, `aiconfig.py`, `aipanel.py`, `aitunnel.py` | The `trunkline-mcp` helper, port and token, approval bar, n8n tunnel |
 | `localshell.py`, `shortcut.py`, `work.py` | Local shells, menu shortcut, background threads |
+| `check.py` | `trunkline --check`, the self-check for an installed copy |
+| `packaging/`, `.github/workflows/publish.yml` | The Windows installer and Mac disk images. Publishing a GitHub release builds, tests, and attaches them |
 
 ### Rules that are easy to break
 

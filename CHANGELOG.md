@@ -2,6 +2,23 @@
 
 All notable changes to Trunkline, newest first.
 
+## 1.0.0 (2026-12-25)
+
+The first public release: SSH terminals and a dual-pane file manager in one window, on one login.
+
+- Terminals and file transfer share a single login per server. Stay logged in to several servers, show any two in the
+  panes, and copy straight from one to the other.
+- Copy, move, rename, delete, zip, encrypt, and extract, on this computer or on a server. Edit a server's file in your
+  own editor, and each save goes back.
+- The file pane follows `cd` in the terminal. On a Linux server that needs no setup.
+- An AI such as Claude can work through it, one approval at a time. Its access is off until you turn it on.
+- Installers for Windows and Mac. They aren't signed yet, so the first start brings a warning:
+  [how to get past it](https://github.com/KK4HFJ/trunkline#install). On Linux and Raspberry Pi, run it from the source.
+- Tested on Windows 11, Linux, and Raspberry Pi 5. A Mac and Windows Server 2022 and 2025 are tested on GitHub's
+  machines only. If you use either one, please say how it went.
+
+Since 0.10.0, only the documentation and the way the installers are published have changed.
+
 ## 0.10.0 (2026-12-25)
 
 - A menu bar: **Connections**, **Files**, **Terminal**, **View**, **AI**, and **Help**. Connections lists your saved

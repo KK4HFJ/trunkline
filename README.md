@@ -1,4 +1,4 @@
-<img src="trunkline/assets/icon.svg" width="96" alt="">
+<img src="https://raw.githubusercontent.com/KK4HFJ/trunkline/main/trunkline/assets/icon.svg" width="96" alt="">
 
 # Trunkline
 
@@ -6,7 +6,7 @@
 
 Trunkline puts a dual-pane file manager and tabbed terminals, local and remote, on a single SSH login per server. Stay logged in to several servers, show any two in the panes, copy files between them, zip and encrypt, and let an AI help, with your approval.
 
-![Trunkline logged in to three servers: files from two of them side by side, and a terminal tab for each below](docs/trunkline.png)
+![Trunkline logged in to three servers: files from two of them side by side, and a terminal tab for each below](https://raw.githubusercontent.com/KK4HFJ/trunkline/main/docs/trunkline.png)
 
 > **Status:** tested on Windows 11, Linux, and Raspberry Pi 5. On a Mac, and against Windows Server 2022 and 2025, it is tested on GitHub's own machines but hasn't had everyday use by a person. If you use either one, please open an issue with your system version and how it went.
 
@@ -16,10 +16,10 @@ Get the file for your computer from the [Releases page](https://github.com/KK4HF
 everything, so you don't need Python.
 
 - **Windows 10 or 11:** `Trunkline-…-Windows-Setup.exe`. It installs for you alone and doesn't need an administrator.
-- **Mac, macOS 13 or newer:** `Trunkline-…-Mac-Apple-Silicon.dmg` for an M1 or newer, `Trunkline-…-Mac-Intel.dmg` for
+- **Mac, macOS 14 or newer:** `Trunkline-…-Mac-Apple-Silicon.dmg` for an M1 or newer, `Trunkline-…-Mac-Intel.dmg` for
   an older Mac. Open it and drag Trunkline to Applications.
 
-These files aren't signed, because signing certificates cost money every year, so the first start brings a warning.
+These files aren't signed yet, so the first start brings a warning.
 On Windows, choose **More info**, then **Run anyway**. On a Mac, try to open it once, then go to **System Settings**,
 **Privacy & Security**, and choose **Open Anyway**. If a work computer blocks it, ask your administrator.
 
