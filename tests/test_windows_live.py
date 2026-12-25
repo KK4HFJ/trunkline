@@ -99,10 +99,11 @@ def test_ai(s, box, ai):
     c = lambda tool, **a: ai.call(tool, {"where": "server", **a}, "T"); assert "(Windows)" in ai.call("status", {}, "T")[0]
     f = s.browse.join(box, "n.txt"); assert not c("write_file", path=f, content="a\nb\n")[1] and c("read_file", path=f) == ("a\nb\n", False) and len(ai.asked) == 1
     assert not c("write_file", path=f, content="a\nB\n", overwrite=True)[1] and "    2 - b\n    2 + B" in ai.asked[-1].detail and "n.txt" in c("list_files", path=box)[0]
-    text, bad = c("run_command", command='Write-Output "two words"; cmd /c ver; exit 3'); print(repr(text)); assert not bad and text.startswith("Exit status 3") and "two words\n" in text and "trunkline-" not in text and "Microsoft Windows" in text and "\x1b" not in text
+    text, bad = c("run_command", command='Write-Output "two words"; cmd /c ver; exit 3'); print(repr(text)); assert not bad and text.startswith("Exit status 3\n\ntwo words\n") and "trunkline-" not in text and "Microsoft Windows" in text and "\x1b" not in text
     text, bad = c("run_command", command="ping -n 60 127.0.0.1", timeout=3); assert text.startswith("Stopped after 3 seconds"); time.sleep(3); left = c("run_command", command="tasklist")[0].lower(); print("ping left running:", "ping.exe" in left); assert "ping.exe" not in left
     text, bad = c("run_command", command="(Get-ChildItem).Name; $PWD.Path", folder=box); assert text.startswith("Exit status 0") and "n.txt" in text and box.rsplit("/", 1)[1] in text
-    for cmd, code in (("cmd /c exit 7", 7), ("Get-Item C:\\nope", 1), ("this is not a command", 1), ("'last'", 0), ("if (", 1)): text, _ = c("run_command", command=cmd); assert text.startswith(f"Exit status {code}\n"), (cmd, text)
+    for cmd, code in (("cmd /c exit 7", 7), ("Get-Item C:\\nope", 1), ("this is not a command", 1), ("'last'", 0), ("if (", 1), ("Write-Output 'caf\u00e9 \u2713'", 0)): text, _ = c("run_command", command=cmd); assert text.startswith(f"Exit status {code}\n"), (cmd, text)
+    text, _ = c("run_command", command="Write-Output 'caf\u00e9 \u2713'"); assert "caf\u00e9 \u2713" in text, text
     text, _ = c("run_command", command="1..3000 | % { \"line $_ \" + ('x' * 150) }"); n = text.count("line "); print("lines back:", n); assert n == 3000 or "middle left out" in text; assert "line 3000 " in text and "trunkline-" not in text
     n = len(ai.asked); assert "too long" in c("run_command", command="#" + "x" * 9000)[0] and len(ai.asked) == n
 

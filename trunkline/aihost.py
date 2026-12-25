@@ -18,6 +18,8 @@ import threading
 import time
 from dataclasses import dataclass
 
+import paramiko
+
 from . import aiconfig, changes, core
 
 WAIT = 120                  # seconds an approval stays open
@@ -72,13 +74,15 @@ def visible(text):
 def windows_command(command, folder, shell, mark):
     """A command line for a Windows server that runs `command` in PowerShell, whatever the server's
     default shell is. It goes over encoded, so no shell on the way can touch its quotes, and it
-    prints its own exit status: older Windows SSH servers always report success."""
-    script = "$ProgressPreference='SilentlyContinue'\n"
+    prints its own exit status and process id, so that Trunkline can report the one and stop the other."""
+    script = ("$ProgressPreference='SilentlyContinue'\n"
+              "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}\n"
+              f"[Console]::Out.WriteLine('{mark}#' + $PID + '#')\n")
     if folder:
         folder = re.sub(r"^/(?=[A-Za-z]:)", "", folder).replace("/", "\\")
         script += f"Set-Location -LiteralPath '{folder.replace(chr(39), chr(39) * 2)}' -ErrorAction Stop\n"
     script += command + "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }"
-    line = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(
+    line = "powershell.exe -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand " + base64.b64encode(
         script.encode("utf-16-le")).decode()
     line += {"cmd": f" & echo( & call echo {mark}:%^errorlevel%:", "powershell": f"; ''; '{mark}:' + $LASTEXITCODE + ':'",
              "sh": f"; echo; echo {mark}:$?:"}[shell]
@@ -88,13 +92,16 @@ def windows_command(command, folder, shell, mark):
 
 
 class Ending:
-    """Passes a command's output on, except the line that carries its exit status."""
+    """Passes a command's output on, except the lines that carry its process id and exit status."""
 
     def __init__(self, mark, got):
-        self.mark, self.got, self.held, self.code = mark, got, "", None
+        self.mark, self.got, self.held, self.code, self.pid = mark, got, "", None, None
 
     def __call__(self, text):
         self.held += text
+        if self.pid is None and (m := re.search(re.escape(self.mark) + r"#(\d+)#\r?\n", self.held)):
+            self.pid = int(m[1])
+            self.held = self.held[:m.start()] + self.held[m.end():]
         if self.code is None and (m := re.search(re.escape(self.mark) + r":(-?\d+):", self.held)):
             self.code = int(m[1])
             self.held = self.held[:m.start()]
@@ -529,8 +536,13 @@ class Host:
         ch = session.client.get_transport().open_session(timeout=15)
         dec = codecs.getincrementaldecoder("utf-8")("replace")
         try:
-            ch.get_pty("dumb", 200, 50)              # closing a pty also ends the command
+            if ending:                               # Windows redraws a pty's screen instead of passing lines on
+                ch.set_combine_stderr(True)
+            else:
+                ch.get_pty("dumb", 200, 50)          # closing a pty also ends the command
             ch.exec_command(command)
+            if ending:
+                ch.shutdown_write()                  # nothing to read, so nothing waits for an answer
             ch.settimeout(0.2)
             while True:
                 if stop.is_set():
@@ -548,6 +560,12 @@ class Host:
         finally:
             if ending:
                 ending.finish(None)
+                if ending.code is None and ending.pid and session.alive():
+                    try:
+                        session.client.exec_command('powershell.exe -NoProfile -Command "taskkill /F /T /PID '
+                                                    f'{ending.pid}"', timeout=20)[1].read(5000)
+                    except (paramiko.SSHException, OSError, EOFError):
+                        pass
             ch.close()
 
     def _run_local(self, command, folder, until, stop, got):

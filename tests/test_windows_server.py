@@ -60,6 +60,7 @@ def test_exit_status_line():
         out = []; e = Ending("trunkline-ab12", out.append); text = "one\r\ntwo" + "y" * 900 + "\r\n\r\ntrunkline-ab12:-1073741510:\r\n"
         for i in range(0, len(text), size): e(text[i:i + size])
         assert e.finish(0) == -1073741510 and "".join(out).replace("\r", "") == "one\ntwo" + "y" * 900 + "\n"
+    for cut in range(1, 25): out = []; e = Ending("trunkline-ab12", out.append); s = "trunkline-ab12#4711#\r\nhello\r\n\r\ntrunkline-ab12:3:\r\n"; e(s[:cut]); e(s[cut:]); assert e.finish(0) == 3 and e.pid == 4711 and out == ["hello\n"]
     out = []; e = Ending("trunkline-ab12", out.append); e("cut off"); assert e.finish(None) is None and out == ["cut off"]
     out = []; e = Ending("trunkline-ab12", out.append); e("\r\ntrunkline-ab12:0:\r\n"); assert e.finish(5) == 0 and out == []
-    line = windows_command("echo 'a \"b\"'", "/C:/it's here", "cmd", "M"); body = base64.b64decode(line.split()[4]).decode("utf-16-le"); assert "-LiteralPath 'C:\\it''s here'" in body and "echo 'a \"b\"'" in body
+    line = windows_command("echo 'a \"b\"'", "/C:/it's here", "cmd", "M"); body = base64.b64decode(line.split()[line.split().index("-EncodedCommand") + 1]).decode("utf-16-le"); assert "-LiteralPath 'C:\\it''s here'" in body and "echo 'a \"b\"'" in body

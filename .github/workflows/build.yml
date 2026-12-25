@@ -46,7 +46,7 @@ jobs:
           Start-Sleep 5
           if (Test-Path "$app\trunkline.exe") { throw "It is still there after removing it" }
           "Removed cleanly."
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows
           path: dist/Trunkline-*-Windows-Setup.exe
@@ -89,7 +89,7 @@ jobs:
           for i in $(seq 180); do kill -0 $pid 2>/dev/null || break; sleep 1; done
           cat /tmp/check.txt
           wait $pid
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: mac-${{ matrix.chip }}
           path: dist/Trunkline-*.dmg
