@@ -1,0 +1,947 @@
+"""The window: two panes, a terminal, and the connection."""
+import os
+import secrets
+import shlex
+import sys
+import threading
+import time
+
+import paramiko
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                               QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
+                               QProgressBar, QPushButton, QSpinBox, QSplitter,
+                               QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout,
+                               QWidget)
+
+from . import TAGLINE, __version__, aiconfig, aihost, aitunnel, archive, core, shortcut, sites, work
+from .aipanel import ApprovalBar, SetupDialog
+from .localshell import LocalShell, shells
+from .panes import Pane, message, nice_size
+from .terminal import ASSETS, Terminal
+
+STORE = {"win32": "Windows Credential Manager", "darwin": "the macOS Keychain"}.get(
+    sys.platform, "the system keyring")
+B, I = QMessageBox.StandardButton, QMessageBox.Icon
+
+
+class ConnectDialog(QDialog):
+    def __init__(self, parent=None, site=None, error="", password=None, keep=False, save=True):
+        super().__init__(parent)
+        self.setWindowTitle("Connect")
+        self.list = QListWidget()
+        self.list.setAccessibleName("Saved sites")
+        self.list.currentRowChanged.connect(self.pick)
+        self.list.itemDoubleClicked.connect(lambda _: self.accept())
+        self.remove = QPushButton("Remove site…", autoDefault=False)
+        self.remove.clicked.connect(self.drop)
+        left = QVBoxLayout()
+        left.addWidget(QLabel("Saved sites"))
+        left.addWidget(self.list, 1)
+        left.addWidget(self.remove)
+
+        self.host, self.user = QLineEdit(), QLineEdit()
+        self.port = QSpinBox(minimum=1, maximum=65535, value=22)
+        self.password = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
+        self.key = QLineEdit(placeholderText="Optional")
+        browse = QPushButton("Browse…", autoDefault=False)
+        browse.clicked.connect(self.find_key)
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.key, 1)
+        key_row.addWidget(browse)
+        self.save = QCheckBox("Save this site", checked=True)
+        self.keep = QCheckBox(f"Remember the password in {STORE}")
+        if not sites.store_ok():
+            self.keep.setEnabled(False)
+            self.keep.setText("Can't remember passwords: no system password store found")
+        form = QFormLayout()
+        self.name = QLineEdit(placeholderText="Optional, such as: Workshop Pi", maxLength=40)
+        self.filled = ""
+        # A saved name must not follow along when the address becomes another server's.
+        self.host.textEdited.connect(
+            lambda _: self.name.clear() if self.filled and self.name.text() == self.filled else None)
+        note = QLabel("Just a label, so you can tell your servers apart. Trunkline always "
+                      "connects to the host or IP address above. Leave it empty to show "
+                      "the server's own name.",
+                      wordWrap=True)
+        form.addRow("Host or IP address", self.host)
+        form.addRow("Port", self.port)
+        form.addRow("User", self.user)
+        form.addRow("Password", self.password)
+        form.addRow("Key file", key_row)
+        form.addRow("Label", self.name)
+        form.addRow("", note)
+        form.addRow("", self.save)
+        form.addRow("", self.keep)
+        self.error = QLabel(error, wordWrap=True, textFormat=Qt.TextFormat.PlainText)
+        self.error.setStyleSheet("color:#c0392b")
+        self.error.setVisible(bool(error))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setAutoDefault(False)
+        self.ok = buttons.addButton("Connect", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.ok.setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        right = QVBoxLayout()
+        right.addWidget(self.error)
+        right.addLayout(form)
+        right.addStretch(1)
+        right.addWidget(buttons)
+        row = QHBoxLayout(self)
+        row.addLayout(left, 2)
+        row.addLayout(right, 3)
+        self.resize(760, 420)
+        self.offer_key = True
+        self.load()
+        if site:
+            self.fill(site)
+            if password is not None:             # a second try keeps what was typed
+                self.password.setText(password)
+                self.keep.setChecked(keep and self.keep.isEnabled())
+                self.save.setChecked(save)
+            self.password.setFocus()
+            self.password.selectAll()
+        else:
+            self.host.setFocus()
+
+    def load(self):
+        self.sites = sites.load_sites()
+        self.list.clear()
+        self.list.addItems([s.shown for s in self.sites])
+        self.remove.setEnabled(bool(self.sites))
+
+    def pick(self, i):
+        if 0 <= i < len(self.sites):
+            self.fill(self.sites[i])
+
+    def fill(self, s):
+        self.host.setText(s.host)
+        self.name.setText(s.name)
+        self.filled = s.name
+        self.port.setValue(s.port)
+        self.user.setText(s.user)
+        self.key.setText(s.key_file)
+        self.offer_key = s.offer_key
+        saved = sites.get_secret(s) or ""
+        self.password.setText(saved)
+        self.keep.setChecked(bool(saved))
+
+    def drop(self):
+        i = self.list.currentRow()
+        if i >= 0 and message(self, "Remove site", f"Remove {self.sites[i].shown} and its saved "
+                              "password from this computer?", I.Question, B.Yes | B.Cancel,
+                              B.Cancel) == B.Yes:
+            sites.drop_site(self.sites[i])
+            self.load()
+
+    def find_key(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Private key", str(sites.key_path().parent))
+        if f:
+            self.key.setText(f)
+
+    def accept(self):
+        if not self.host.text().strip() or not self.user.text().strip():
+            self.error.setText("Enter a host and a user name.")
+            self.error.show()
+            return
+        super().accept()
+
+    def site(self):
+        return sites.Site(self.host.text().strip(), self.port.value(),
+                          self.user.text().strip(), self.key.text().strip(), self.offer_key,
+                          "".join(c for c in self.name.text() if c.isprintable()).strip())
+
+
+class CompressDialog(QDialog):
+    def __init__(self, parent, fs, paths):
+        super().__init__(parent)
+        self.setWindowTitle("Compress or encrypt")
+        first = fs.basename(paths[0])
+        self.name = QLineEdit(first if len(paths) == 1 else "Archive")
+        self.format = QComboBox()
+        self.format.addItems([".zip", ".tar.gz"])
+        row = QHBoxLayout()
+        row.addWidget(self.name, 1)
+        row.addWidget(self.format)
+        self.password = QLineEdit(echoMode=QLineEdit.EchoMode.Password, placeholderText="Optional")
+        self.again = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
+        self.hint = QLabel(wordWrap=True)
+        self.hint.setMinimumHeight(self.fontMetrics().lineSpacing() * 4)
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignTop)
+        form = QFormLayout(self)
+        form.addRow("Archive name", row)
+        form.addRow("Password", self.password)
+        form.addRow("Type it again", self.again)
+        form.addRow(self.hint)
+        self.box = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.ok = self.box.addButton("Compress", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.box.accepted.connect(self.accept)
+        self.box.rejected.connect(self.reject)
+        form.addRow(self.box)
+        if fs.remote and fs.windows:
+            self.format.removeItem(1)
+        self.fs = fs
+        for sig in (self.name.textChanged, self.password.textChanged, self.again.textChanged,
+                    self.format.currentIndexChanged):
+            sig.connect(lambda _: self.check())
+        self.resize(460, 0)
+        self.check()
+
+    def check(self):
+        zip_ = self.format.currentText() == ".zip"
+        for w in (self.password, self.again):
+            w.setEnabled(zip_)
+            if not zip_ and w.text():
+                w.clear()
+        pw = self.password.text()
+        match = pw == self.again.text()
+        if pw and not match:
+            t = "The two passwords don't match yet."
+        elif pw:
+            t = ("Encrypted with AES-256. File names inside stay readable. The other end needs "
+                 "7-Zip, WinZip, or Trunkline. A lost password can't be recovered.")
+        elif zip_ and self.fs.remote:
+            t = "The files come through this computer. For a big folder, .tar.gz runs on the server." \
+                if not self.fs.windows else "The files come through this computer."
+        elif zip_:
+            t = "Add a password to encrypt it."
+        else:
+            t = "Runs on the server." if self.fs.remote else "Can't be encrypted. Choose .zip for that."
+        self.hint.setText(t)
+        self.ok.setText("Encrypt" if pw else "Compress")
+        self.ok.setEnabled(bool(self.name.text().strip()) and match)
+
+    def file_name(self):
+        name, end = self.name.text().strip(), self.format.currentText()
+        return name if name.lower().endswith(end) else name + end
+
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Trunkline")
+        self.session = self.site = None
+        self.password = self.passphrase = ""
+        self.net, self.xfer = work.pool("net"), work.pool("transfer")
+        self.jobs = 0
+        self.cancel = threading.Event()
+
+        remote = work.pool("remote")
+        self.left, self.right = Pane(remote), Pane(remote)
+        self.active = self.left
+        for p in (self.left, self.right):
+            p.focused.connect(self.set_active)
+            p.copyWanted.connect(self.copy_from)
+            p.cdHere.connect(self.cd)
+            p.archiveWanted.connect(self.archive)
+            p.status.connect(lambda t: self.statusBar().showMessage(t, 8000))
+            p.view.dropped.connect(lambda src, paths, p=p: self.drop(p, src, paths))
+            p.clipCopy.connect(self.clip_copy)
+            p.clipPaste.connect(self.clip_paste)
+        self.clip = None                         # (mark, fs, paths) from Copy in a pane
+
+        self.files = QSplitter(Qt.Orientation.Horizontal, childrenCollapsible=False)
+        self.files.addWidget(self.left)
+        self.files.addWidget(self.right)
+        self.tabs = QTabWidget(tabsClosable=True, movable=True, documentMode=True)
+        self.tabs.tabCloseRequested.connect(lambda i: self.close_tab(self.tabs.widget(i)))
+        self.tabs.currentChanged.connect(self.tab_changed)
+        plus = QToolButton(text="+", autoRaise=True, toolTip="New terminal")
+        plus.setAccessibleName("New terminal")
+        plus.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        plus.setStyleSheet("QToolButton{font-size:18px;padding:0 10px}QToolButton::menu-indicator{image:none}")
+        menu = QMenu(plus)
+        for name, cmd in shells():
+            menu.addAction(f"Local terminal ({name})", lambda n=name, c=cmd: self.new_local(None, n, c))
+        self.a_remote = menu.addAction("Remote terminal", self.new_remote)
+        plus.setMenu(menu)
+        self.tabs.setCornerWidget(plus)
+        self.split = QSplitter(Qt.Orientation.Vertical, childrenCollapsible=False)
+        self.split.addWidget(self.files)
+        self.split.addWidget(self.tabs)
+        self.split.setSizes([420, 330])
+        self.approvals = ApprovalBar()
+        middle, box = QWidget(), QVBoxLayout()
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.approvals)
+        box.addWidget(self.split, 1)
+        middle.setLayout(box)
+        self.setCentralWidget(middle)
+        self.ai = aihost.Host(self.ai_ask, self.ai_show, self.ai_state,
+                              lambda: work.on_gui(lambda: (self.left.refresh(), self.right.refresh())))
+        self.ai_tab = self.tunnel = None
+
+        bar = QToolBar("Main", movable=False)
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.addToolBar(bar)
+        self.a_connect = bar.addAction("Connect…", lambda: self.ask_connect())
+        self.a_disconnect = bar.addAction("Disconnect", self.disconnect_)
+        self.a_key = bar.addAction("Set up key login…", self.key_login)
+        bar.addSeparator()
+        self.a_copy = bar.addAction("Copy to other pane (Ctrl+Enter)", lambda: self.copy_from(self.active))
+        bar.addSeparator()
+        self.follow = QCheckBox("Pane follows terminal")
+        self.follow.setToolTip("Works when the server's shell reports its folder. See the README.")
+        self.follow.setChecked(True)
+        bar.addWidget(self.follow)
+        bar.addSeparator()
+        self.split_box = QCheckBox("Split view")
+        self.split_box.setToolTip("On: files above, terminals below. Off: Files is a tab.")
+        self.split_box.setChecked(True)
+        self.split_box.toggled.connect(self.set_split)
+        bar.addWidget(self.split_box)
+        bar.addSeparator()
+        self.a_ai = bar.addAction("AI access", self.ai_toggle)
+        bar.addAction("AI setup…", lambda: SetupDialog(self, self.site if self.session else None).exec())
+        self.a_about = bar.addAction("About", self.about)
+        for key, fn in (("Ctrl+PgDown", lambda: self.step_tab(1)), ("Ctrl+PgUp", lambda: self.step_tab(-1)),
+                        ("Ctrl+Shift+T", self.new_like_current)):
+            QShortcut(QKeySequence(key), self, fn)
+
+        self.bar = QProgressBar(maximumWidth=220, maximum=1000)
+        self.stop = QPushButton("Cancel transfers")
+        self.stop.clicked.connect(lambda: self.cancel.set())
+        self.note = QLabel(textFormat=Qt.TextFormat.PlainText)
+        for w in (self.note, self.bar, self.stop):
+            self.statusBar().addPermanentWidget(w)
+        self.ai_light = QLabel("AI access is ON")
+        self.ai_light.setStyleSheet("color:white;background:#a85d00;font-weight:bold;padding:1px 8px;border-radius:3px")
+        self.ai_light.hide()
+        self.statusBar().addPermanentWidget(self.ai_light)
+        self.show_jobs()
+        self.buttons()
+        self.resize(1180, 800)
+        self.settings = QSettings("Trunkline", "Trunkline")
+        if g := self.settings.value("geometry"):
+            self.restoreGeometry(g)
+        if self.settings.value("split", "true") in (False, "false"):
+            self.split_box.setChecked(False)
+        self.left.go(None)
+        self.right.go(None)
+        self.new_local()
+
+    def about(self):
+        message(self, "About Trunkline", f"Trunkline {__version__}\n\n{TAGLINE}\n\n"
+                "Copyright 2026 Steve Spence (KK4HFJ). MIT license.\n\n"
+                "Built with Python, Qt for Python (LGPL), Paramiko (LGPL), and xterm.js (MIT).", I.NoIcon)
+
+    # -- AI access
+    def ai_toggle(self):
+        if self.ai.on():
+            return self.ai_off("You turned AI access off")
+        address = aiconfig.load().get("tunnels", {}).get(self.site.id) if self.session else None
+        try:
+            self.ai.start(address or "127.0.0.1")
+        except Exception as e:
+            return message(self, "AI access", f"Couldn't turn it on: {e}\n\nIf another Trunkline window has it on, "
+                           f"turn it off there. Otherwise something else is using port {aiconfig.PORT}.")
+        self.a_ai.setText("Stop AI access")
+        self.ai_light.show()
+        where = self.session.label if self.session else "this computer only"
+        self.ai_show(f"AI access is on: {where}. Changes and commands will ask you first.\n")
+        if address:
+            self.open_tunnel(address)
+
+    def open_tunnel(self, address):
+        session, stop, port, target = self.session, self.ai.stop_flag, aiconfig.load()["port"], self.ai.tunnel_port
+
+        def done(tunnel):
+            if stop.is_set():                        # turned off while it was opening
+                return work.run(self.net, tunnel.close)
+            self.tunnel = tunnel
+            self.ai_light.setText("AI access is ON, with tunnel")
+            self.ai_show(f"n8n on {session.label} can reach Trunkline at http://{address}:{port}/mcp\n")
+
+        def failed(e):
+            if not stop.is_set():
+                self.ai_show(f"The tunnel for n8n isn't open: {e}\n")
+                message(self, "n8n tunnel", f"The tunnel for n8n isn't open.\n\n{e}\n\n"
+                        "AI access still works from this computer.")
+        work.run(self.net, lambda: aitunnel.Tunnel(session, address, port, target), done, failed)
+
+    def ai_off(self, why):
+        if self.ai.on():
+            self.ai.stop()
+            if self.tunnel:
+                work.run(self.net, self.tunnel.close)
+                self.tunnel = None
+            self.ai_light.setText("AI access is ON")
+            self.a_ai.setText("AI access")
+            self.ai_light.hide()
+            self.ai_show(f"AI access is off. {why}.\n")
+            self.statusBar().showMessage(f"AI access is off. {why}.", 8000)
+
+    def ai_show(self, text):
+        """Write to the AI's own tab. Callable from any thread. Takes plain text only."""
+        def put():
+            if self.ai_tab is None or self.ai_tab not in self.terms():
+                self.ai_tab = self.add_tab("AI activity", False)
+            self.ai_tab.bridge.show_text(text.replace("\n", "\r\n"))
+        work.on_gui(put)
+
+    def ai_state(self):
+        got, ev = {}, threading.Event()
+
+        def look():
+            try:
+                got.update(session=self.session, roots=[
+                    ("server" if p.is_remote() else "local", p.path) for p in (self.left, self.right)])
+            finally:
+                ev.set()
+        work.on_gui(look)
+        if not ev.wait(10):
+            raise OSError("Trunkline's window isn't responding")
+        return got
+
+    def ai_ask(self, req, stop):
+        """Called on a worker thread. Waits for a click, a stop, or the time limit."""
+        got, ev = [None], threading.Event()
+
+        def reply(answer):
+            got[0] = answer
+            ev.set()
+        work.on_gui(lambda: self.approvals.add(req, reply))
+        until = time.monotonic() + aihost.WAIT
+        while not ev.wait(0.1):
+            if stop.is_set() or time.monotonic() > until:
+                work.on_gui(lambda: self.approvals.drop(req))
+                return None
+        return got[0]
+
+    # -- tabs
+    def terms(self, remote=None):
+        ws = (self.tabs.widget(i) for i in range(self.tabs.count()))
+        return [w for w in ws if isinstance(w, Terminal) and remote in (None, w.remote)]
+
+    @property
+    def term(self):
+        """The remote terminal in use, or whichever terminal there is."""
+        now = self.tabs.currentWidget()
+        live = [t for t in self.terms(True) if t.live()]
+        return now if now in live else (live or self.terms() or [None])[0]
+
+    def add_tab(self, title, remote):
+        names, base, n = {t.title for t in self.terms()}, title, 2
+        while title in names:
+            title, n = f"{base} ({n})", n + 1
+        t = Terminal(title, remote)
+        t.ended.connect(self.shell_ended)
+        if remote:
+            # Only here: a local terminal can be logged in to some other host.
+            t.bridge.cwdChanged.connect(self.follow_cwd)
+        self.tabs.addTab(t, title.replace("&", "&&"))
+        return t
+
+    def show_tab(self, t):
+        self.tabs.setCurrentWidget(t)
+        t.take_focus()
+
+    def new_local(self, folder=None, name=None, command=None):
+        if command is None:
+            found = shells()
+            if not found:
+                return self.statusBar().showMessage("No shell was found on this computer", 8000)
+            name, command = found[0]
+        t = self.add_tab(f"Local: {name}", False)
+        try:
+            t.start(LocalShell(command, folder))
+        except Exception as e:
+            t.stop(f"Couldn't start {name}: {e}")
+        if folder or self.tabs.count() > 1:
+            self.show_tab(t)
+
+    def new_remote(self, folder=None):
+        session = self.session
+        if session is None:
+            return
+
+        def done(chan):
+            if self.session is not session:
+                return chan.close()
+            t = self.add_tab(session.title, True)
+            t.start(chan)
+            self.show_tab(t)
+            if folder:
+                self.cd_in(t, folder)
+        work.run(self.net, session.shell, done,
+                 lambda e: message(self, "New terminal", f"The server wouldn't open another terminal: {e}"))
+
+    def new_like_current(self):
+        now = self.tabs.currentWidget()
+        if self.session and isinstance(now, Terminal) and now.remote:
+            self.new_remote()
+        else:
+            self.new_local()
+
+    def close_tab(self, t):
+        if t is self.files:
+            return
+        t.stop()
+        self.tabs.removeTab(self.tabs.indexOf(t))
+        t.deleteLater()
+
+    def step_tab(self, by):
+        if n := self.tabs.count():
+            self.tabs.setCurrentIndex((self.tabs.currentIndex() + by) % n)
+            self.tab_changed(self.tabs.currentIndex())
+
+    def tab_changed(self, i):
+        w = self.tabs.widget(i)
+        if isinstance(w, Terminal):
+            w.take_focus()
+        elif w is self.files:
+            self.active.view.setFocus()
+
+    def set_split(self, on):
+        """Move the file panes between the top half and a tab of their own."""
+        if on:
+            self.split.insertWidget(0, self.files)
+            self.files.show()
+            self.split.setSizes([420, 330])
+        else:
+            self.tabs.insertTab(0, self.files, "Files")
+            for side in (QTabBar.ButtonPosition.LeftSide, QTabBar.ButtonPosition.RightSide):
+                self.tabs.tabBar().setTabButton(0, side, None)
+            self.tabs.setCurrentIndex(0)
+
+    def buttons(self, busy=False):
+        on = self.session is not None
+        self.a_connect.setEnabled(not on and not busy)
+        self.a_remote.setEnabled(on)
+        self.a_disconnect.setEnabled(on)
+        self.a_key.setEnabled(bool(on and self.session.browse and not self.session.by_key and not self.site.key_file and not busy))
+
+    def set_active(self, pane):
+        self.active = pane
+
+    # -- connecting
+    def ask_connect(self, site=None, error="", password=None, keep=False, save=True):
+        d = ConnectDialog(self, site, error, password, keep, save)
+        if d.exec():
+            self.connect_to(d.site(), d.password.text(), d.save.isChecked(), d.keep.isChecked())
+
+    def ask_host_key(self, host, kind, print_):
+        """Called on the network thread. Waits for the user's answer."""
+        answer, ev = [False], threading.Event()
+
+        def ask():
+            try:
+                answer[0] = message(
+                    self, "New server", f"First connection to {host}.\n\n{kind}\n{print_}\n\n"
+                    "Trust this key and remember it? If you can, compare it with the "
+                    "fingerprint shown on the server.", I.Question,
+                    B.Yes | B.No, B.No) == B.Yes
+            finally:
+                ev.set()
+        work.on_gui(ask)
+        ev.wait()
+        return answer[0]
+
+    def connect_to(self, site, password, save=True, keep=False, passphrase=None):
+        if passphrase is None and site.key_file:
+            passphrase = sites.get_secret(site, "passphrase")
+        self.statusBar().showMessage(f"Connecting to {site.shown}…")
+        self.buttons(busy=True)
+
+        def job():
+            s = core.Session(site.host, site.port, site.user, password, site.key_file,
+                             passphrase, self.ask_host_key)
+            try:
+                chan = s.shell()
+                site.name = site.name or s.host_name()
+                s.name_it(site.name)
+                return s, chan
+            except BaseException:
+                s.close()
+                raise
+
+        def done(r):
+            self.ai_off("The connection changed")
+            self.session, chan = r
+            self.site, self.password, self.passphrase = site, password, passphrase or ""
+            self.setWindowTitle(f"{self.session.label} - Trunkline")
+            self.statusBar().showMessage(f"Connected to {self.session.label}", 5000)
+            if save:
+                sites.put_site(site)
+                if password and keep:
+                    if not sites.set_secret(site, password):
+                        self.statusBar().showMessage("Connected, but the password couldn't be saved", 8000)
+                elif not keep:
+                    sites.forget_secret(site)
+            old = [t for t in self.terms(True) if not t.live() and t.title == self.session.title]
+            t = old[0] if old else self.add_tab(self.session.title, True)
+            t.start(chan)
+            self.show_tab(t)
+            for p in (self.left, self.right):
+                p.set_session(self.session)
+            self.buttons()
+            if self.session.browse is None:
+                message(self, "Terminal only", "This server has no SFTP, so only the "
+                        "terminal is available.", I.Information)
+                return
+            self.right.show_remote()
+            if password and not site.key_file and site.offer_key:
+                self.offer_key(site, save)
+
+        def failed(e):
+            self.statusBar().clearMessage()
+            self.buttons()
+            if isinstance(e, paramiko.PasswordRequiredException):
+                text, ok = QInputDialog.getText(self, "Key passphrase", "Passphrase for the key file:",
+                                                QLineEdit.EchoMode.Password)
+                if ok:
+                    self.connect_to(site, password, save, keep, text)
+                return
+            if isinstance(e, paramiko.BadHostKeyException):
+                message(self, "Server key changed", f"{site.host} is presenting a different key "
+                        "than last time, so Trunkline did not log in.\n\nThis happens after a "
+                        "reinstall, and also when something is posing as your server. If you know "
+                        "why it changed, remove the old line for this host from "
+                        f"{core.KNOWN_HOSTS} or your ~/.ssh/known_hosts, then connect again.",
+                        I.Critical)
+                return
+            self.ask_connect(site, core.explain(e, password, site.key_file), password, keep, save)
+        work.run(self.net, job, done, failed)
+
+    def offer_key(self, site, save):
+        box = QMessageBox(I.Question, "Skip the password next time?",
+                          "Trunkline can set up key login for this server. It makes a key on this "
+                          "computer, adds the public half to the server, and tests it.\n\n"
+                          "Password login on the server stays as it is.", parent=self)
+        yes = box.addButton("Set up key login", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        never = box.addButton("Don't ask for this site", QMessageBox.ButtonRole.DestructiveRole)
+        box.exec()
+        if box.clickedButton() is yes:
+            self.key_login()
+        elif box.clickedButton() is never and save:
+            site.offer_key = False
+            sites.put_site(site)
+
+    def key_login(self):
+        exists = sites.key_path().exists()
+        text, ok = QInputDialog.getText(
+            self, "Set up key login",
+            "Passphrase for your existing Trunkline key (blank if it has none):" if exists else
+            "Passphrase for the new key. Leave it blank for none, but then anyone\n"
+            "who can read your files on this computer can use the key:",
+            QLineEdit.EchoMode.Password)
+        if not ok:
+            return
+        if text and not exists:
+            again, ok = QInputDialog.getText(self, "Set up key login", "Type it again:",
+                                             QLineEdit.EchoMode.Password)
+            if not ok:
+                return
+            if again != text:
+                message(self, "Set up key login", "Those didn't match, so no key was made.")
+                return
+        self.run_key_setup(text)
+
+    def run_key_setup(self, text, admin=False):
+        session, site = self.session, self.site
+        self.statusBar().showMessage("Setting up key login…")
+        self.buttons(busy=True)
+
+        def done(path):
+            sites.forget_secret(site)
+            site.key_file = path
+            sites.put_site(site)
+            kept = not text or sites.set_secret(site, text, "passphrase")
+            self.statusBar().clearMessage()
+            self.buttons()
+            message(self, "Key login works", f"Tested. {site.id} now connects with\n{path}\n\n"
+                    "Any saved password for this site was removed from this computer."
+                    + ("" if kept else "\n\nThe passphrase couldn't be saved, so you'll be asked for it."),
+                    I.Information)
+
+        def failed(e):
+            self.statusBar().clearMessage()
+            self.buttons()
+            if isinstance(e, sites.AdminKeyNeeded):
+                if message(self, "Windows administrator account",
+                           f"{site.user} looks like an administrator. Windows keeps administrator "
+                           f"keys in one shared file:\n{sites.ADMIN_KEYS}\n\nA key in that file can "
+                           "log in as any administrator account on that computer. Add it there?",
+                           I.Question, B.Yes | B.Cancel, B.Cancel) == B.Yes and self.session is session:
+                    self.run_key_setup(text, admin=True)
+                return
+            if isinstance(e, paramiko.PasswordRequiredException):
+                why = "Your existing Trunkline key has a passphrase. Try again and enter it."
+            elif isinstance(e, paramiko.AuthenticationException):
+                why = ("The key was added, but the server wouldn't accept it. The usual causes are "
+                       "PubkeyAuthentication turned off, a different AuthorizedKeysFile, or a home "
+                       "folder that others can write to.")
+            else:
+                why = str(e)
+            message(self, "Key login isn't set up", f"{why}\n\nYour password login still works.")
+        work.run(self.net, lambda: sites.set_up_key(session, site, text, self.ask_host_key, admin), done, failed)
+
+    def disconnect_(self):
+        if self.session is None:
+            return
+        self.cancel.set()
+        self.ai_off("The connection changed")
+        s, self.session = self.session, None
+        for t in self.terms(True):
+            if t.live():
+                t.stop("Disconnected")
+        if self.clip and self.clip[1].remote:
+            self.clip = None
+        for p in (self.left, self.right):
+            p.set_session(None)
+        s.close()
+        self.password = self.passphrase = ""
+        self.setWindowTitle("Trunkline")
+        self.buttons()
+
+    def shell_ended(self, t):
+        """The shell itself went away: `exit`, or a lost connection."""
+        if not t.remote:
+            if time.monotonic() - t.started < 1:
+                t.stop("The shell ended right away")   # leave its message on screen
+            else:
+                self.close_tab(t)
+        elif self.session is None or not self.session.alive():
+            self.disconnect_()
+        elif any(o.live() for o in self.terms(True) if o is not t):
+            self.close_tab(t)
+        elif self.jobs:
+            t.stop("Shell closed. Transfers are still running.")
+        else:
+            self.disconnect_()                   # the last one: `exit` logs out
+
+    # -- terminal and panes
+    def cd(self, pane):
+        if not pane.is_remote():
+            self.new_local(pane.path or None)
+        elif self.term and self.term.remote and self.term.live():
+            self.cd_in(self.term, pane.path)
+            self.show_tab(self.term)
+        else:
+            self.new_remote(pane.path)
+
+    def cd_in(self, t, path):
+        if any(ord(c) < 32 or ord(c) == 127 for c in path):
+            return self.statusBar().showMessage("That folder name has control characters in it", 8000)
+        if self.session.windows:
+            path = path.lstrip("/").replace("/", "\\")
+            if any(c in path for c in '"$`%') or not path:
+                return self.statusBar().showMessage("Can't open a terminal in that folder", 8000)
+            path += "\\" if path.endswith(":") else ""
+            t.bridge.send(f'pushd "{path}"\r')   # same in cmd and PowerShell
+        else:
+            t.bridge.send(f" cd {shlex.quote(path)}\r")
+
+    def follow_cwd(self, path):
+        if self.follow.isChecked():
+            for p in (self.right, self.left):
+                if p.is_remote():
+                    if p.path != path:
+                        p.go(path)
+                    return
+
+    # -- transfers
+    def clip_copy(self, pane):
+        paths = pane.selected()
+        if not paths:
+            return
+        mark = secrets.token_bytes(8)
+        self.clip = (mark, pane.transfer_fs(), paths)
+        m = pane.model.mimeData([])              # local files paste into Explorer too
+        m.setData("application/x-trunkline", mark)
+        if not any(ord(c) < 32 or ord(c) == 127 for p in paths for c in p):
+            quote = (lambda p: f'"{p}"') if pane.fs().windows else shlex.quote
+            m.setText(" ".join(map(quote, paths)))   # what a terminal gets
+        QGuiApplication.clipboard().setMimeData(m)
+        self.statusBar().showMessage(f"{len(paths)} item{'s' if len(paths) > 1 else ''} ready to paste", 5000)
+
+    def clip_paste(self, pane):
+        m = QGuiApplication.clipboard().mimeData()
+        mark = bytes(m.data("application/x-trunkline"))
+        if mark:
+            if self.clip and self.clip[0] == mark:
+                self.copy(self.clip[1], self.clip[2], pane)
+            elif not m.hasUrls():
+                self.statusBar().showMessage("Those files came from a connection that has closed", 8000)
+            else:
+                mark = b""
+        if not mark:
+            self.copy(core.LocalFS(), [u.toLocalFile() for u in m.urls() if u.isLocalFile()], pane)
+
+    def drop(self, target, source_view, paths):
+        if source_view is not None:
+            source = self.left if source_view is self.left.view else self.right
+            self.copy(source.transfer_fs(), source.selected(), target)
+        elif paths:
+            self.copy(core.LocalFS(), paths, target)
+
+    def copy_from(self, source):
+        target = self.right if source is self.left else self.left
+        if not source.selected():
+            return source.announce("Nothing is selected here. Click a file, then copy.", good=False)
+        self.copy(source.transfer_fs(), source.selected(), target)
+
+    def copy(self, src_fs, paths, target):
+        if not paths:
+            return self.statusBar().showMessage("No files to copy", 5000)
+        dst_fs, folder = target.transfer_fs(), target.path
+        cancel = self.begin("Checking…")
+
+        def failed(e):
+            self.end(target)
+            if isinstance(e, core.Cancelled):
+                self.statusBar().showMessage("Transfer cancelled", 5000)
+            else:
+                message(self, "Transfer stopped", str(e) or type(e).__name__)
+
+        def planned(plan):
+            overwrite = False
+            if n := len(plan.conflicts):
+                box = QMessageBox(I.Question, "Files already exist",
+                                  f"{n} file{'s' if n > 1 else ''} already exist{'' if n > 1 else 's'} "
+                                  f"in the target.", parent=self)
+                box.setDetailedText("\n".join(i.dst for i in plan.conflicts[:500]))
+                over = box.addButton("Overwrite", QMessageBox.ButtonRole.DestructiveRole)
+                skip = box.addButton("Skip existing", QMessageBox.ButtonRole.AcceptRole)
+                box.addButton(B.Cancel)
+                box.setDefaultButton(skip)
+                box.exec()
+                if box.clickedButton() not in (over, skip):
+                    return failed(core.Cancelled())
+                overwrite = box.clickedButton() is over
+
+            def finished(r):
+                copied, problems = r
+                self.jobs -= 1
+                self.show_jobs()
+                if target.path == folder:
+                    names = {dst_fs.basename(i.dst) for i in plan.items if dst_fs.parent(i.dst) == folder}
+                    target.go(folder, select=names if copied else None, said=(
+                        f"\u2713 Copied {copied} file{'' if copied == 1 else 's'} here" if copied else
+                        "Nothing was copied"))
+                self.statusBar().showMessage(f"Copied {copied} file{'' if copied == 1 else 's'}", 8000)
+                if problems:
+                    n = len(problems)
+                    message(self, "Some items weren't copied", f"{copied} copied, {n} not copied.\n\n"
+                            + "\n".join(problems[:5]) + ("\n…" if n > 5 else ""),
+                            details="\n".join(problems))
+            work.run(self.xfer, lambda: core.run_plan(plan, src_fs, dst_fs, overwrite, self.progress(), cancel),
+                     finished, failed)
+        work.run(self.xfer, lambda: core.make_plan(src_fs, paths, dst_fs, folder, cancel), planned, failed)
+
+    def begin(self, text):
+        if self.jobs == 0:
+            self.cancel = threading.Event()
+        self.jobs += 1
+        self.show_jobs(text)
+        return self.cancel
+
+    def end(self, pane):
+        self.jobs -= 1
+        self.show_jobs()
+        pane.refresh()
+
+    def progress(self):
+        last = [0.0]
+
+        def report(done, total, name):
+            now = time.monotonic()
+            if now - last[0] > 0.1:
+                last[0] = now
+                work.on_gui(lambda: self.show_progress(done, total, name))
+        return report
+
+    # -- archives
+    def archive(self, pane, what, password=""):
+        fs, paths = pane.transfer_fs(), pane.selected()
+        if not paths:
+            return
+        if what == "compress":
+            d = CompressDialog(self, fs, paths)
+            if not d.exec():
+                return
+            try:
+                out = fs.join(pane.path, d.file_name())
+            except ValueError as e:
+                return message(self, "Compress", str(e))
+            password = d.password.text()
+
+            def job():
+                return out, archive.compress(fs, paths, out, password, self.progress(), cancel)
+        else:
+            def job():
+                return archive.extract(fs, paths[0], password, self.progress(), cancel)
+        cancel = self.begin("Compressing…" if what == "compress" else "Extracting…")
+
+        def done(r):
+            self.end(pane)
+            self.statusBar().showMessage(f"Created {fs.basename(r[0])}", 8000)
+            if r[1]:
+                message(self, "Some items were skipped", "\n".join(r[1][:5]), details="\n".join(r[1]))
+
+        def failed(e):
+            self.end(pane)
+            if isinstance(e, core.Cancelled):
+                self.statusBar().showMessage("Cancelled", 5000)
+            elif isinstance(e, archive.NeedPassword):
+                text, ok = QInputDialog.getText(
+                    self, "Encrypted archive", "That password didn't work. Try again:" if password
+                    else "Password for this archive:", QLineEdit.EchoMode.Password)
+                if ok and text and fs.basename(paths[0]) in {x.name for x in pane.entries()}:
+                    self.archive(pane, what, text)
+            else:
+                message(self, "Archive", str(e) or type(e).__name__)
+        work.run(self.xfer, job, done, failed)
+
+    def show_jobs(self, text=""):
+        on = self.jobs > 0
+        self.bar.setVisible(on)
+        self.stop.setVisible(on)
+        if not on:
+            self.bar.setMaximum(1000)
+            self.bar.setValue(0)
+        self.note.setText(text if on else "")
+
+    def show_progress(self, done, total, name):
+        if self.jobs:
+            self.bar.setMaximum(1000 if total else 0)      # 0 shows a busy bar
+            self.bar.setValue(int(1000 * done / total) if total else 0)
+            more = f" (+{self.jobs - 1} queued)" if self.jobs > 1 else ""
+            size = f"  {nice_size(done)} of {nice_size(total)}" if total else ""
+            self.note.setText(f"{name[:40]}{size}{more}")
+
+    def closeEvent(self, ev):
+        if self.jobs and message(self, "Trunkline", "A transfer is still running. Stop it and quit?",
+                                 I.Question, B.Yes | B.Cancel, B.Cancel) != B.Yes:
+            return ev.ignore()
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.ai_off("Trunkline closed")
+        self.settings.setValue("split", self.split_box.isChecked())
+        for t in self.terms(False):
+            t.stop()
+        self.disconnect_()
+        ev.accept()
+
+
+def main():
+    if os.name == "nt":                          # or the taskbar shows Python's icon
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("KK4HFJ.Trunkline")
+    app = QApplication(sys.argv)
+    app.setApplicationName("Trunkline")
+    app.setDesktopFileName("trunkline")          # how Wayland finds the icon
+    app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
+    app.setApplicationVersion(__version__)
+    if "--shortcut" in sys.argv[1:]:
+        try:
+            message(None, "Trunkline", shortcut.make(), I.Information)
+        except OSError as e:
+            sys.exit(message(None, "Trunkline", str(e)) and 1)
+        return
+    work.start()
+    w = Window()
+    w.show()
+    sys.exit(app.exec())

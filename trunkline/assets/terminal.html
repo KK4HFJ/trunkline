@@ -1,0 +1,38 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="xterm.css"><script src="xterm.js"></script><script src="addon-fit.js"></script>
+<style>html,body{margin:0;height:100%;background:#14181c;overflow:hidden}#t{position:absolute;inset:4px 0 4px 6px}</style>
+</head><body><div id="t"></div><script>
+const term = new Terminal({scrollback: 10000, fontSize: 14, cursorBlink: true,
+  fontFamily: 'Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace',
+  theme: {background: '#14181c', foreground: '#d8dee4'}});
+const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(document.getElementById('t'));
+new QWebChannel(qt.webChannelTransport, ch => {
+  const b = ch.objects.bridge;
+  b.output.connect(s => { const d = Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    term.write(d, () => b.ack(d.length)); });
+  b.pasteText.connect(t => term.paste(t));
+  b.focus.connect(() => term.focus());
+  term.onData(d => b.input(d));
+  term.onResize(s => b.resize(s.cols, s.rows));
+  // Shells that report their folder do it with OSC 7.
+  term.parser.registerOscHandler(7, u => { try { b.cwd(decodeURIComponent(new URL(u).pathname)); } catch (e) {} return true; });
+  // Like PuTTY: selecting copies, right-click pastes.
+  document.addEventListener('mouseup', e => { if (e.button === 0 && term.hasSelection()) b.copy(term.getSelection()); });
+  document.addEventListener('contextmenu', e => { e.preventDefault(); b.paste(); }, true);
+  term.attachCustomKeyEventHandler(e => {
+    if (e.shiftKey && !e.ctrlKey && e.key === 'Insert') { if (e.type === 'keydown') { e.preventDefault(); b.paste(); } return false; }
+    // Shift+Enter makes a new line in Claude Code and similar programs.
+    if (e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey) { if (e.type === 'keydown') { e.preventDefault(); b.input('\x1b\r'); } return false; }
+    const k = e.key.toLowerCase(), mod = (e.ctrlKey && e.shiftKey) || (e.metaKey && !e.ctrlKey);
+    if (!mod || (k !== 'c' && k !== 'v')) return true;
+    if (e.type === 'keydown') { e.preventDefault(); if (k === 'v') b.paste(); else if (term.hasSelection()) b.copy(term.getSelection()); }
+    return false; });
+  // A tab that was never shown has no real size, and would wrap at two columns.
+  const doFit = () => { const d = fit.proposeDimensions(); if (d && d.cols > 9 && d.rows > 1) fit.fit(); };
+  document.addEventListener('visibilitychange', doFit);
+  new ResizeObserver(doFit).observe(document.body); doFit();
+  b.resize(term.cols, term.rows); b.ready();
+  // The tab may have been given the keyboard before this page could take it.
+  term.focus(); window.addEventListener('focus', () => term.focus());
+});
+</script></body></html>

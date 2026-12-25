@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trunkline"
+version = "0.6.1"
+description = "SSH terminals and file transfer in one window, on one login. For Windows, Mac, and Linux."
+keywords = ["ssh", "ssh-client", "sftp", "terminal", "file-manager", "mcp"]
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "trunkline/assets/XTERM-LICENSE"]
+authors = [{name = "Steve Spence (KK4HFJ)"}]
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.6", "paramiko>=3.4", "keyring>=24", "pyzipper>=0.3.6", "cryptography>=42",
+    "mcp>=2.3,<3", "uvicorn>=0.30", "starlette>=0.40", "anyio>=4.4",
+    "ptyprocess>=0.7; os_name == 'posix'", "pywinpty>=2.0; os_name == 'nt'"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.gui-scripts]
+trunkline = "trunkline.app:main"
+
+[project.scripts]
+trunkline-mcp = "trunkline.aibridge:main"
+
+[tool.setuptools]
+packages = ["trunkline", "trunkline.assets"]
+
+[tool.setuptools.package-data]
+"trunkline.assets" = ["*"]
