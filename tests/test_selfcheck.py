@@ -158,6 +158,28 @@ def test_ai_access_through_the_helper(tmp_path):
     finally: h.stop()
 
 
+@pytest.mark.skipif(os.name != "nt" or not os.environ.get("CI"), reason="opens Notepad, so only on GitHub's Windows")
+def test_opens_on_top():
+    import ctypes, subprocess
+    from ctypes import wintypes
+    from PySide6.QtWidgets import QApplication, QWidget
+    from trunkline.app import to_front
+    app = QApplication.instance() or QApplication(sys.argv); user = ctypes.WinDLL("user32"); kind = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.GetForegroundWindow.restype = wintypes.HWND; user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]; user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]; user.IsWindowVisible.argtypes = [wintypes.HWND]
+    def order():                                 # visible windows, the top one first
+        out = []; user.EnumWindows(kind(lambda h, _: out.append(h) or True), 0); return [h for h in out if user.IsWindowVisible(h)]
+    def name(h): b = ctypes.create_unicode_buffer(80); user.GetClassNameW(h, b, 80); return b.value
+    w = QWidget(); w.resize(500, 400); w.show(); app.processEvents(); me = int(w.winId()); p = subprocess.Popen(["notepad.exe"])
+    try:
+        end = time.time() + 30; other = None
+        while other is None and time.time() < end: app.processEvents(); time.sleep(.2); other = next((h for h in order() if name(h) == "Notepad"), None)
+        assert other; time.sleep(1); app.processEvents(); user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]; user.SetWindowPos(me, 1, 0, 0, 0, 0, 0x13)     # to the back
+        before = order(); assert before.index(me) > before.index(other); to_front(w); app.processEvents(); time.sleep(.5); app.processEvents(); after = order()
+        print("on top:", after.index(me) < after.index(other), "| has the keyboard:", user.GetForegroundWindow() == me); assert after.index(me) < after.index(other)
+        assert not user.GetWindowLongW(me, -20) & 8, "it must not stay above everything"
+    finally: p.kill(); w.close()
+
+
 def test_window(server, tmp_path, monkeypatch):
     from PySide6.QtCore import qVersion
     from PySide6.QtWidgets import QApplication

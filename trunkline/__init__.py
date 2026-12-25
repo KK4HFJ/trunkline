@@ -1,2 +1,2 @@
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 TAGLINE = "SSH terminals and file transfer in one window, on one login. For Windows, Mac, and Linux."

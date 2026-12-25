@@ -1040,6 +1040,22 @@ class Window(QMainWindow):
         ev.accept()
 
 
+def to_front(w):
+    """Once, at startup. pip's launchers stand between the Start menu and this process,
+    so Windows doesn't see it as the program just clicked and opens it behind the others."""
+    w.raise_()
+    w.activateWindow()
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        user = ctypes.WinDLL("user32")
+        user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+        user.SetForegroundWindow.argtypes = [wintypes.HWND]
+        for place in (-1, -2):                   # above everything, then an ordinary window again
+            user.SetWindowPos(int(w.winId()), place, 0, 0, 0, 0, 0x0003)     # keep its place and size
+        user.SetForegroundWindow(int(w.winId()))
+
+
 def main():
     if os.name == "nt":                          # or the taskbar shows Python's icon
         import ctypes
@@ -1058,4 +1074,5 @@ def main():
     work.start()
     w = Window()
     w.show()
+    to_front(w)
     sys.exit(app.exec())
