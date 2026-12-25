@@ -177,7 +177,7 @@ def test_ai_access(qapp, server, tmp_path, monkeypatch):
     out = []
     def call(tool, **a): out.clear(); threading.Thread(target=lambda: out.append(aibridge.forward(tool, a, "claude-ai")), daemon=True).start()
     call("status"); until(lambda: out); assert out[0] == (aibridge.OFF, True)
-    w.a_ai.trigger(); assert w.ai.on() and w.ai_light.isVisible()
+    w.a_ai.trigger(); assert w.ai.on() and w.ai_light.isVisible() and w.ai_stop.isVisible(); w.ai_stop.click(); assert not w.ai.on() and not w.ai_stop.isVisible(); w.a_ai.trigger(); assert w.ai.on()
     call("read_file", where="server", path=str(home / "notes.txt")); until(lambda: out); assert out[0] == ("hi", False)
     # a request appears while the user is typing: Enter and Space must not answer it
     term = w.term; w.show_tab(term); QTest.qWait(200); bar = w.approvals
@@ -283,10 +283,10 @@ def test_three_servers(qapp, server, tmp_path_factory, tmp_path, monkeypatch):
     A1, B1, C1 = w.sessions; ts = w.terms(True); assert [t.title for t in ts] == names and [w.right.where.itemText(i) for i in range(4)] == ["This computer", *names] == [w.left.where.itemText(i) for i in range(4)] and len({s.color for s in w.sessions}) == 3
     # any two in the panes, each back at the folder it had there; the list never belongs to another server
     w.right.where.setCurrentIndex(2); assert w.right.model.rows == [] and not w.right.ready() and w.right.selected() == []; until(lambda: w.right.ready()); assert w.right.path == str(dirs[1]) and w.session is B1
-    w.left.where.setCurrentIndex(1); until(lambda: w.left.ready()); w.left.go(str(dirs[0])); until(lambda: w.left.path == str(dirs[0])); assert "Attic" in w.windowTitle() and w.a_disconnect.text() == "Disconnect Attic"
+    w.left.where.setCurrentIndex(1); until(lambda: w.left.ready()); w.left.go(str(dirs[0])); until(lambda: w.left.path == str(dirs[0])); assert "Attic" in w.windowTitle() and w.session.title == "Attic"
     if SHOT: w.resize(1180, 800); QTest.qWait(400); w.screen().grabWindow(0).save(SHOT.replace(".png", "-three.png"))
     # the button names the server whose shell or pane was used last
-    w.activateWindow(); w.left.view.setFocus(); QTest.qWait(50); assert w.a_disconnect.text() == "Disconnect Attic"; ts[2].take_focus(); until(lambda: w.a_disconnect.text() == "Disconnect Cellar"); w.left.view.setFocus(); until(lambda: w.session is A1)
+    w.activateWindow(); w.left.view.setFocus(); QTest.qWait(50); assert w.session.title == "Attic"; ts[2].take_focus(); until(lambda: w.session.title == "Cellar"); w.left.view.setFocus(); until(lambda: w.session is A1)
     # straight from one server to another
     pick(w.left, "Attic.txt"); w.copy_from(w.left); until(lambda: (dirs[1] / "Attic.txt").exists() and w.jobs == 0); until(lambda: "Copied 1 file" in w.right.info.text())
     # each shell is on its own server, and only the front one moves a pane, on its own server
@@ -310,8 +310,8 @@ def test_three_servers(qapp, server, tmp_path_factory, tmp_path, monkeypatch):
     (dirs[1] / "junk").write_text("x"); w.right.go(str(dirs[1])); until(lambda: w.right.ready() and "junk" in [e.name for e in w.right.model.rows]); pick(w.right, "junk"); w.right.delete(); w.right.go(str(tmp_path)); w.right.refresh(); until(lambda: w.right.path == str(tmp_path) and not (dirs[1] / "junk").exists()); QTest.qWait(400); assert w.right.path == str(tmp_path); w.right.go(str(dirs[1])); until(lambda: w.right.path == str(dirs[1]))
     # the menus say what is true now, and no key in them is taken from the shell
     say = lambda n: (w.menus[n].aboutToShow.emit(), [x.text() for x in w.menus[n].actions() if x.text()])[1]; w.show_tab(ts[2])
-    assert list(w.menus) == ["Connections", "Files", "Terminal", "View", "AI", "Help"] and [t for t in say("Connections") if t.startswith("Dis")] == [f"Disconnect {n}" for n in names] and not [t for t in say("Connections") if t.startswith("Connect to")]
-    w.right.view.setFocus(); w.set_active(w.right); pick(w.right, "Barn.txt"); assert say("Files")[:2] == ["Barn: 1 selected", "Copy to other pane\tCtrl+Enter"] and say("Terminal")[:3] == [f"Terminal on {n}" for n in names] and "Pane follows terminal" in "".join(say("Terminal")) and say("View")[0] == "Terminal" and say("AI")[0] == "Turn on AI access"
+    assert list(w.menus) == ["Connections", "Files", "Terminal", "AI", "Help"] and [t for t in say("Connections") if t.startswith("Dis")] == [f"Disconnect {n}" for n in names] and not [t for t in say("Connections") if t.startswith("Connect to")]
+    w.right.view.setFocus(); w.set_active(w.right); pick(w.right, "Barn.txt"); assert say("Files")[:2] == ["Barn: 1 selected", "Copy to other pane\tCtrl+Enter"] and say("Terminal")[:3] == [f"Terminal on {n}" for n in names] and "Pane follows terminal" in "".join(say("Terminal")) and "Show below the files" in say("Terminal") and not [t for t in say("Terminal") if "Connect" in t] and say("AI")[0] == "Turn on AI access"
     every = [x for m in w.menus.values() for x in m.actions()] + [m.menuAction() for m in w.menus.values()]; assert not [x.text() for x in every if not x.shortcut().isEmpty() or "&" in x.text().replace("&&", "")]
     sites.put_site(sites.Site("192.0.2.9", 22, "x", name="Shed & Co")); tried = []; w.connect_to = lambda s, p, **k: tried.append(s.name); say("Connections"); [x for x in w.menus["Connections"].actions() if "Shed" in x.text()][0].trigger(); assert tried == ["Shed & Co"]; del w.connect_to
     # a folder that has gone since: home instead of an error
@@ -322,9 +322,9 @@ def test_three_servers(qapp, server, tmp_path_factory, tmp_path, monkeypatch):
     until(lambda: any(t == "Trunkline" for t, _ in said)); assert (dirs[1] / "Barn.txt").exists() and not gone and not w.right.is_remote()
     assert w.sessions == [A1, B1] and not ts[2].live() and ts[0].live() and ts[1].live() and w.left.session is A1 and w.left.path == str(tmp_path) and w.right.where.count() == 3
     # a dead link ends its own shells only, and `exit` in the last shell logs out of that server only
-    A1.client.get_transport().close(); until(lambda: w.sessions == [B1]); assert ts[1].live() and not w.left.is_remote() and w.a_disconnect.text() == "Disconnect"
+    A1.client.get_transport().close(); until(lambda: w.sessions == [B1]); assert ts[1].live() and not w.left.is_remote() and len(w.sessions) == 1
     for t in [t for t in w.terms(True) if t.session is B1]: t.bridge.input("exit\r")
-    until(lambda: not w.sessions); assert w.windowTitle() == "Trunkline" and not w.a_disconnect.isEnabled(); w.close()
+    until(lambda: not w.sessions); assert w.windowTitle() == "Trunkline" and not w.session; w.close()
     for g in more: next(g, None)
 
 

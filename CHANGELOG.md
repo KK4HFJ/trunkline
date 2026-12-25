@@ -17,13 +17,16 @@ The first public release: SSH terminals and a dual-pane file manager in one wind
 - Tested on Windows 11, Linux, and Raspberry Pi 5. A Mac and Windows Server 2022 and 2025 are tested on GitHub's
   machines only. If you use either one, please say how it went.
 
-Since 0.10.0, only the documentation and the way the installers are published have changed.
+Since 0.10.0:
+
+- The bar of buttons under the menus is gone, because the menus have everything on it. **Stop AI access** is at the
+  bottom of the window while AI access is on.
+- The "Split view" checkbox is now **Show below the files**, in the Terminal menu.
 
 ## 0.10.0 (2026-12-25)
 
-- A menu bar: **Connections**, **Files**, **Terminal**, **View**, **AI**, and **Help**. Connections lists your saved
-  servers, and one click connects. The toolbar keeps only the buttons used most.
-- The "Split view" checkbox is now **Terminal**, in the View menu.
+- A menu bar: **Connections**, **Files**, **Terminal**, **AI**, and **Help**. Connections lists your saved servers, and
+  one click connects.
 - Fixed: **Pane follows terminal** did nothing on most servers, because their shells don't report their folder. On a
   Linux server Trunkline now looks it up, with no setup. Elsewhere it says so, and offers to add the lines it needs.
 - Closing Trunkline no longer asks about a server file once its editor is closed. When it does ask, it names the

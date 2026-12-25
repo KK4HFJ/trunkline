@@ -65,7 +65,7 @@ On Debian, Ubuntu, or Raspberry Pi OS, `sudo apt install python3-venv libxcb-cur
 - The list at the top of each pane picks what it shows: this computer or any connected server. A pane remembers its last folder on each.
 - Copying from one server to another passes through your computer. The servers don't need to reach each other.
 - **+** at the right of the tabs opens another terminal, on this computer or on any connected server, with no new login.
-- **View**, **Terminal** checked: terminals below the files. Unchecked: the files fill the window, and each terminal is a full-size tab next to them.
+- **Show below the files**, in the **Terminal** menu, checked: terminals below the files. Unchecked: the files fill the window, and each terminal is a full-size tab next to them.
 - Ctrl+PgUp and Ctrl+PgDown step through the tabs. Ctrl+Shift+T opens another terminal like the current one.
 - Typing `exit` in the last terminal on a server logs out of that server. Closing its tab does not.
 - In the terminal, selecting copies and right-click pastes, as in PuTTY. Ctrl+Shift+C and Ctrl+Shift+V also work.
@@ -128,7 +128,7 @@ In the **AI** menu, **AI setup…** shows what to paste for Claude desktop, Clau
 - With several servers connected, a permission covers only the server it names. The AI has to say which one it means, and Trunkline never guesses.
 - Anything that comes through the n8n tunnel asks before it reads files on this computer or on another server, even in open folders.
 - The AI's own tab shows what it did. `~/.trunkline/ai-log.jsonl` keeps a record.
-- **Stop AI access** ends its running commands and copies, and refuses what is waiting.
+- **Stop AI access**, at the bottom of the window, ends its running commands and copies, and refuses what is waiting.
 - The name shown in a request is what the AI app calls itself. Trunkline can't check it.
 - The secret-file check goes by file name. A secret in an ordinary file such as `notes.txt` is not caught.
 - It listens only on this computer, port 47321. To change the token, delete `~/.trunkline/ai.json` and redo the n8n setup.

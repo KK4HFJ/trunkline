@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QSpinBox, QSplitter,
-                               QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout,
+                               QTabBar, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
 from . import TAGLINE, __version__, aiconfig, aihost, aitunnel, archive, core, editing, shortcut, sites, work
@@ -274,7 +274,7 @@ class Window(QMainWindow):
         plus.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         plus.setStyleSheet("QToolButton{font-size:18px;padding:0 10px}QToolButton::menu-indicator{image:none}")
         menu = QMenu(plus)
-        menu.aboutToShow.connect(lambda: self.fill_menu(menu))
+        menu.aboutToShow.connect(lambda: (self.fill_menu(menu), menu.addSeparator(), menu.addAction(self.a_connect)))
         plus.setMenu(menu)
         self.tabs.setCornerWidget(plus)
         self.split = QSplitter(Qt.Orientation.Vertical, childrenCollapsible=False)
@@ -310,6 +310,10 @@ class Window(QMainWindow):
         self.ai_light.setStyleSheet("color:white;background:#a85d00;font-weight:bold;padding:1px 8px;border-radius:3px")
         self.ai_light.hide()
         self.statusBar().addPermanentWidget(self.ai_light)
+        self.ai_stop = QPushButton("Stop AI access", focusPolicy=Qt.FocusPolicy.NoFocus)     # always one click away
+        self.ai_stop.clicked.connect(self.ai_toggle)
+        self.ai_stop.hide()
+        self.statusBar().addPermanentWidget(self.ai_stop)
         self.show_jobs()
         self.buttons()
         self.resize(1180, 800)
@@ -325,37 +329,23 @@ class Window(QMainWindow):
     def make_menus(self):
         """No Alt+letter shortcuts, and keys only as hints after a tab: a key that belongs to
         a menu would be taken from the shell in the terminal."""
-        A = lambda text, fn, tip="": QAction(text, self, triggered=lambda _=False: fn(), toolTip=tip)
+        A = lambda text, fn: QAction(text, self, triggered=lambda _=False: fn())
         self.a_connect = A("Connect…", self.ask_connect)
-        self.a_disconnect = A("Disconnect", self.disconnect_)
         self.a_key = A("Set up key login…", self.key_login)
-        self.a_copy = A("Copy to other pane", lambda: self.copy_from(self.active), "Ctrl+Enter")
-        self.a_move = A("Move to other pane", lambda: self.copy_from(self.active, move=True), "Ctrl+Shift+Enter")
         self.a_ai = A("Turn on AI access", self.ai_toggle)
-        self.a_stop = A("Stop AI access", self.ai_toggle)
-        self.a_stop.setVisible(False)
         self.a_about = A("About Trunkline", self.about)
         self.follow = QAction("Pane follows terminal", self, checkable=True, checked=True)
         self.follow.triggered.connect(self.follow_clicked)
-        self.split_box = QAction("Terminal", self, checkable=True, checked=True)
+        self.split_box = QAction("Show below the files", self, checkable=True, checked=True)
         self.split_box.toggled.connect(self.set_split)
         self.menus = {}
         for name, fill in (("Connections", self.fill_connections), ("Files", self.fill_files),
-                           ("Terminal", self.fill_terminal), ("View", self.fill_view), ("AI", self.fill_ai),
+                           ("Terminal", self.fill_terminal), ("AI", self.fill_ai),
                            ("Help", self.fill_help)):
             m = self.menus[name] = self.menuBar().addMenu(name)
             m.setToolTipsVisible(True)
             m.aboutToShow.connect(lambda m=m, fill=fill: (m.clear(), fill(m)))
             fill(m)                                  # a Mac shows no menu that starts out empty
-        bar = QToolBar("Main", movable=False)
-        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        bar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)    # or a right click could hide it
-        bar.addActions([self.a_connect, self.a_disconnect])
-        bar.addSeparator()
-        bar.addActions([self.a_copy, self.a_move])
-        bar.addSeparator()
-        bar.addAction(self.a_stop)
-        self.addToolBar(bar)
 
     def fill_connections(self, m):
         m.addAction(self.a_connect)
@@ -389,15 +379,11 @@ class Window(QMainWindow):
         m.addAction("Next tab\tCtrl+PgDn", lambda: self.step_tab(1)).setEnabled(more)
         m.addAction("Previous tab\tCtrl+PgUp", lambda: self.step_tab(-1)).setEnabled(more)
         m.addSeparator()
-        self.follow.setToolTip("When you cd in a server's terminal, the file pane showing that server goes along.")
-        m.addAction(self.follow)
-
-    def fill_view(self, m):
         self.split_box.setToolTip("Checked: terminals below the files. Unchecked: the files fill the window, and each "
                                   "terminal is a full-size tab next to them.")
         m.addAction(self.split_box)
-        m.addSeparator()
-        m.addAction("Refresh both panes", lambda: (self.left.refresh(), self.right.refresh()))
+        self.follow.setToolTip("When you cd in a server's terminal, the file pane showing that server goes along.")
+        m.addAction(self.follow)
 
     def fill_ai(self, m):
         m.addAction(self.a_ai)
@@ -433,7 +419,7 @@ class Window(QMainWindow):
             return message(self, "AI access", f"Couldn't turn it on: {e}\n\nIf another Trunkline window has it on, "
                            f"turn it off there. Otherwise something else is using port {aiconfig.PORT}.")
         self.a_ai.setText("Stop AI access")
-        self.a_stop.setVisible(True)
+        self.ai_stop.show()
         self.ai_light.show()
         where = ", ".join(s.label for s in self.sessions) or "this computer only"
         self.ai_show(f"AI access is on: {where}. Changes and commands will ask you first.\n")
@@ -466,7 +452,7 @@ class Window(QMainWindow):
             self.tunnels = []
             self.ai_light.setText("AI access is ON")
             self.a_ai.setText("Turn on AI access")
-            self.a_stop.setVisible(False)
+            self.ai_stop.hide()
             self.ai_light.hide()
             self.ai_show(f"AI access is off. {why}.\n")
             self.statusBar().showMessage(f"AI access is off. {why}.", 8000)
@@ -615,8 +601,7 @@ class Window(QMainWindow):
     def buttons(self):
         s = self.session
         self.a_connect.setEnabled(not self.busy)
-        self.a_disconnect.setEnabled(s is not None)
-        self.a_disconnect.setText(f"Disconnect {self.short(s)}" if len(self.sessions) > 1 else "Disconnect")
+        self.a_key.setText(f"Set up key login on {self.short(s)}…".replace("&", "&&") if s else "Set up key login…")
         self.follow.setText("Pane follows terminal" + (" (set up…)" if self.follow_missing() else ""))
         self.a_key.setEnabled(bool(s and s.browse and not s.by_key and not s.site.key_file and not self.busy))
         self.setWindowTitle(f"{s.label} - Trunkline" if s else "Trunkline")
@@ -667,8 +652,6 @@ class Window(QMainWindow):
             menu.addSeparator()
         for name, cmd in shells():
             menu.addAction(f"Local terminal ({name})", lambda n=name, c=cmd: self.new_local(None, n, c))
-        menu.addSeparator()
-        menu.addAction("Connect to a server…", lambda: self.ask_connect()).setEnabled(not self.busy)
 
     def servers_changed(self):
         for p in (self.left, self.right):
