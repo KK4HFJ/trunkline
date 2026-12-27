@@ -8,6 +8,8 @@ Trunkline puts a dual-pane file manager and tabbed terminals, local and remote, 
 
 ![Trunkline logged in to three servers: files from two of them side by side, and a terminal tab for each below](https://raw.githubusercontent.com/KK4HFJ/trunkline/main/docs/trunkline.png)
 
+Read the article: [I got tired of logging in twice, so now there's Trunkline](https://kk4hfj.com/blog/trunkline-ssh-terminal-file-manager?utm_source=github)
+
 > **Status:** tested on Windows 11, Linux, and Raspberry Pi 5. On a Mac, and against Windows Server 2022 and 2025, it is tested on GitHub's own machines but hasn't had everyday use by a person. If you use either one, please open an issue with your system version and how it went.
 
 ## Install
