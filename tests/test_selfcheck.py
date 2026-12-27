@@ -137,6 +137,11 @@ def test_local_terminal():
     assert buf.count(b"one-two") >= 2, buf[-500:]; sh.close(); t.join(10); assert not t.is_alive()
 
 
+def test_the_helper_has_a_full_path_wherever_trunkline_was_started(tmp_path, monkeypatch):
+    (tmp_path / "trunkline-mcp.exe").write_text(""); monkeypatch.setattr(sys, "executable", str(tmp_path / "trunkline.exe"))
+    monkeypatch.chdir(tmp_path); assert aiconfig.helper() == [str(tmp_path / "trunkline-mcp.exe")]
+
+
 def test_saved_sites_and_keys(tmp_path):
     s = sites.Site("pi", 22, "steve"); sites.put_site(s); assert sites.load_sites() == [s] and sites.set_secret(s, "p") and sites.get_secret(s) == "p"
     sites.make_key(tmp_path / "k"); assert b"\r" not in (tmp_path / "k").read_bytes(); paramiko.Ed25519Key.from_private_key_file(str(tmp_path / "k"))

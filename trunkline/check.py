@@ -100,6 +100,7 @@ def run(app):
                 p.kill()
                 w.a_ai.trigger()
             assert b"This computer" in answer, answer
+            assert Path(aiconfig.helper()[0]).is_absolute(), f"{aiconfig.helper()[0]} is not a full path"
             return Path(aiconfig.helper()[0]).name
 
         for name, job in (("window", window), ("local terminal", terminal), ("AI access through the helper", helper),

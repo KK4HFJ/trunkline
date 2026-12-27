@@ -40,7 +40,8 @@ jobs:
             $p = Start-Process $setup "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/LOG=$env:TEMP\setup.log" -Wait -PassThru
             if ($p.ExitCode) { Get-Content "$env:TEMP\setup.log" -Tail 40; throw "Setup ended with $($p.ExitCode)" }
           }
-          $p = Start-Process "$app\trunkline.exe" "--check", "$env:TEMP\check.txt" -PassThru
+          # From its own folder, as the Start menu starts it
+          $p = Start-Process "$app\trunkline.exe" "--check", "$env:TEMP\check.txt" -WorkingDirectory $app -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "The check never ended" }
           Get-Content "$env:TEMP\check.txt"
           if ($p.ExitCode) { throw "The check failed" }

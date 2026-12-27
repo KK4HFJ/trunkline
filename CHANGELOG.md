@@ -2,6 +2,12 @@
 
 All notable changes to Trunkline, newest first.
 
+## 1.0.1 (2026-12-27)
+
+- Fixed, Windows: **AI setup** could show `.\trunkline-mcp.EXE` instead of the full path. Claude desktop then said
+  "trunkline couldn't start. Its command wasn't found." If you saw that, update Trunkline, copy the text from
+  **AI setup…** again, and replace the `trunkline` entry in Claude's config with it.
+
 ## 1.0.0 (2026-12-25)
 
 The first public release: SSH terminals and a dual-pane file manager in one window, on one login.

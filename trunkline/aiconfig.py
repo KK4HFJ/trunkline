@@ -2,7 +2,6 @@
 import json
 import os
 import secrets
-import shutil
 import sys
 from pathlib import Path
 
@@ -30,6 +29,10 @@ def save(**change):
 
 
 def helper():
-    """The command that starts the helper, from this same install."""
-    found = shutil.which("trunkline-mcp", path=str(Path(sys.executable).parent))
-    return [found] if found else [sys.executable, "-m", "trunkline.aibridge"]
+    """The command that starts the helper, from this same install. Always a full path: it goes into other
+    programs' settings. (On Windows, shutil.which looks in the current folder first and answers '.\\trunkline-mcp.EXE'.)"""
+    here = Path(sys.executable).absolute().parent
+    for name in ("trunkline-mcp.exe", "trunkline-mcp"):
+        if (here / name).is_file():
+            return [str(here / name)]
+    return [sys.executable, "-m", "trunkline.aibridge"]
