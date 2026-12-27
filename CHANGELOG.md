@@ -2,6 +2,11 @@
 
 All notable changes to Trunkline, newest first.
 
+## 1.0.2 (2026-12-27)
+
+- Fixed: the divider between **Name** and **Size** in the file lists couldn't be dragged. Name still takes the spare
+  space when the list gets wider or narrower.
+
 ## 1.0.1 (2026-12-27)
 
 - Fixed, Windows: **AI setup** could show `.\trunkline-mcp.EXE` instead of the full path. Claude desktop then said

@@ -6,7 +6,7 @@ from PySide6.QtCore import (QAbstractTableModel, QFile, QMimeData, QModelIndex, 
                             QTimer, QUrl, Signal)
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileIconProvider,
-                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMenu, QMessageBox, QStyle, QToolButton, QTreeView,
                                QVBoxLayout, QWidget)
 
@@ -103,7 +103,41 @@ class Model(QAbstractTableModel):
 
 
 class View(QTreeView):
+    """The list of files. Name takes the space that is left, and every divider can
+    be dragged. (Qt's own Stretch mode does the first, but locks that divider.)"""
     dropped = Signal(object, list)               # source view or None, local paths
+    NAME_MIN = 120
+
+    def set_columns(self, widths):
+        """Call once, with the model in place. widths: the columns after Name."""
+        self.extra = 0                           # how far the user made the columns differ from the list's width
+        self.fitting = False
+        self.header().setStretchLastSection(False)
+        for c, w in enumerate(widths, 1):
+            self.setColumnWidth(c, w)
+        self.header().sectionResized.connect(self._resized)
+        self.fit()
+
+    def fit(self):
+        others = self.header().length() - self.columnWidth(0)
+        self.fitting = True
+        self.setColumnWidth(0, max(self.NAME_MIN, self.viewport().width() - others + self.extra))
+        self.fitting = False
+
+    def show_column(self, c, on):
+        if on == self.isColumnHidden(c):
+            self.fitting = True                  # hiding counts as a resize, but it isn't the user's
+            self.setColumnHidden(c, not on)
+            self.fit()
+
+    def _resized(self, *_):
+        if not self.fitting:
+            self.extra = self.header().length() - self.viewport().width()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        if hasattr(self, "extra") and ev.size().width() != ev.oldSize().width():
+            self.fit()
 
     def _ok(self, ev):
         return (isinstance(ev.source(), View) and ev.source() is not self) or (
@@ -191,10 +225,7 @@ class Pane(QWidget):
         v.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         v.setSortingEnabled(True)
         v.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-        v.header().setStretchLastSection(False)
-        v.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for c, w in ((1, 80), (2, 130), (3, 90)):
-            v.setColumnWidth(c, w)
+        v.set_columns((80, 130, 90))
         v.activated.connect(lambda ix: self.open(self.model.rows[ix.row()]))
         v.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         v.customContextMenuRequested.connect(self.menu)
@@ -317,7 +348,7 @@ class Pane(QWidget):
             self.places[source] = r[0]
             self.edit.setText(r[0])
             self.model.set_rows(r[1])
-            self.view.setColumnHidden(3, not fs.has_modes)   # Windows has no such modes
+            self.view.show_column(3, fs.has_modes)   # Windows has no such modes
             sel, first = self.view.selectionModel(), None
             found = [self.model.index(i, 0) for i, e in enumerate(self.model.rows) if e.name in keep]
             if select and found:
